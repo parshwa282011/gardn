@@ -36,7 +36,9 @@ struct PetalRenderAttributes {
 namespace MobRenderFlags {
     enum {
         kFriendly,
-        kBodySegment
+        kBodySegment,
+        // a boss: the mobs that are drawn at a fixed size are scaled to its radius
+        kBoss
     };
 };
 

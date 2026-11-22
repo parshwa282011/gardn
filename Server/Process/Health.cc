@@ -30,7 +30,8 @@ void tick_health_behavior(Simulation *sim, Entity &ent) {
     ent.shield = fclamp(ent.shield - ent.shield / (25 * TPS), 0, ent.max_health);
     if (ent.max_health == 0) return;
     if (ent.health <= 0) sim->request_delete(ent.id);
-    if (ent.has_component(kFlower)) {
+    // the health of flowers and mobs goes to the clients (their health bars); for the rest it stays full
+    if (ent.has_component(kFlower) || ent.has_component(kMob)) {
         ent.set_health_ratio(ent.health / ent.max_health);
         ent.set_shield_ratio(ent.shield / ent.max_health);
     } else {

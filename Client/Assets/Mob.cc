@@ -15,6 +15,25 @@ void draw_static_mob(MobID::T mob_id, Renderer &ctx, MobRenderAttributes attr) {
     float animation_value = sinf(attr.animation);
     uint32_t seed = attr.seed;
     uint32_t base_color = 0xffffe763;
+    // A boss is 5x as big as the mob it is, but these mobs are drawn at a fixed size (the Ants, the
+    // Bee, the Centipedes, the Queen, the legs of the Spider): scale them from their normal size to the
+    // radius of the boss (the others are drawn from their radius, which is already the boss' one)
+    if (BitMath::at(flags, MobRenderFlags::kBoss)) {
+        switch (mob_id) {
+            case MobID::kBabyAnt: case MobID::kWorkerAnt: case MobID::kSoldierAnt: case MobID::kFireAnt:
+            case MobID::kBee: case MobID::kCentipede: case MobID::kEvilCentipede: case MobID::kDesertCentipede:
+            case MobID::kQueenAnt: case MobID::kSpider: {
+                float normal = (MOB_DATA[mob_id].radius.lower + MOB_DATA[mob_id].radius.upper) / 2;
+                if (normal > 0) {
+                    ctx.scale(radius / normal);
+                    radius = normal;
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
     switch(mob_id) {
         case MobID::kBabyAnt:
             SET_BASE_COLOR(0xff555555)

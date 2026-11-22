@@ -69,9 +69,6 @@ static void make_boss(Entity &mob) {
     mob.detection_radius = mob.detection_radius * 1.5 + mob.get_radius();
     // the Fire Ant boss gives back 5% of every hit it takes
     if (id == MobID::kFireAnt) mob.damage_reflection += 0.05;
-    // (the name above it says what it is)
-    mob.set_nametag_visible(1);
-    mob.set_name(std::string("BOSS ") + MOB_DATA[id].name);
 }
 
 static Entity &__alloc_mob(
