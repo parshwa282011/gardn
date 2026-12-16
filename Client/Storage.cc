@@ -161,7 +161,9 @@ public:
     X(9, Game::auto_delete_petals) \
     X(10, Game::tracked_mobs) \
     X(11, Game::hold_attack) \
-    X(12, Game::hold_defense)
+    X(12, Game::hold_defense) \
+    X(13, Game::seen_bosses) \
+    X(14, Game::tracked_bosses)
 
 #define X(ct, name) static auto checker_##ct = MutationObserver(name);
 STORED
@@ -178,6 +180,15 @@ void Storage::retrieve() {
             MobID::T mob_id = reader.read<uint8_t>();
             if (mob_id >= MobID::kNumMobs) break;
             Game::seen_mobs[mob_id] = 1;
+        }
+    }
+    {
+        uint32_t len = StorageProtocol::retrieve("bosses", 256);
+        Decoder reader(&StorageProtocol::buffer[0]);
+        while (reader.at < StorageProtocol::buffer + len) {
+            MobID::T mob_id = reader.read<uint8_t>();
+            if (mob_id >= MobID::kNumMobs) break;
+            Game::seen_bosses[mob_id] = 1;
         }
     }
     {
@@ -220,6 +231,17 @@ void Storage::retrieve() {
         }
     }
     {
+        uint32_t len = StorageProtocol::retrieve("trackedbosses", 256);
+        Decoder reader(&StorageProtocol::buffer[0]);
+        while (reader.at < StorageProtocol::buffer + len) {
+            MobID::T mob_id = reader.read<uint8_t>();
+            if (mob_id >= MobID::kNumMobs) break;
+            // (a pick of a boss the gallery no longer shows could not be taken back)
+            if (!MobID::gallery_boss(mob_id)) continue;
+            Game::tracked_bosses[mob_id] = 1;
+        }
+    }
+    {
         uint32_t len = StorageProtocol::retrieve("nickname", sizeof(uint32_t) * MAX_NAME_LENGTH + 4);
         if (len > 0 && len <= sizeof(uint32_t) * MAX_NAME_LENGTH + 4) {
             Decoder reader(&StorageProtocol::buffer[0]);
@@ -259,7 +281,7 @@ void Storage::retrieve() {
         }
     }
     #ifdef DEBUG
-    for (MobID::T i = 0; i < MobID::kNumMobs; ++i) Game::seen_mobs[i] = 1;
+    for (MobID::T i = 0; i < MobID::kNumMobs; ++i) Game::seen_mobs[i] = Game::seen_bosses[i] = 1;
     for (PetalID::T i = PetalID::kBasic; i < PetalID::kNumPetals; ++i) Game::seen_petals[i] = 1;
     #endif
 }
@@ -291,8 +313,20 @@ void Storage::set() {
     {
         Encoder writer(&StorageProtocol::buffer[0]);
         for (MobID::T id = 0; id < MobID::kNumMobs; ++id)
+            if (Game::tracked_bosses[id]) writer.write<uint8_t>(id);
+        StorageProtocol::store("trackedbosses", writer.at - writer.base);
+    }
+    {
+        Encoder writer(&StorageProtocol::buffer[0]);
+        for (MobID::T id = 0; id < MobID::kNumMobs; ++id)
             if (Game::seen_mobs[id]) writer.write<uint8_t>(id);
         StorageProtocol::store("mobs", writer.at - writer.base);
+    }
+    {
+        Encoder writer(&StorageProtocol::buffer[0]);
+        for (MobID::T id = 0; id < MobID::kNumMobs; ++id)
+            if (Game::seen_bosses[id]) writer.write<uint8_t>(id);
+        StorageProtocol::store("bosses", writer.at - writer.base);
     }
     {
         Encoder writer(&StorageProtocol::buffer[0]);

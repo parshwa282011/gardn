@@ -67,6 +67,15 @@ extern "C" {
                 // page deals with all of them (relogin: forget the login this page was using)
                 Game::disconnect_message = "Your login is not valid. Taking you to the log in page...";
                 EM_ASM({
+                    if (window["gardnTestLogin"]) {
+                        try {
+                            window.sessionStorage.removeItem("gardn_uuid");
+                            window.sessionStorage.removeItem("gardn_PL-P");
+                        } catch (e) {}
+                        window.location.replace(window["gardnTestLogin"] + "?to=" +
+                            encodeURIComponent(window.location.origin + window.location.pathname));
+                        return;
+                    }
                     window.location.replace("/login?relogin=1&next=" + encodeURIComponent(window.location.pathname));
                 });
             }

@@ -30,24 +30,40 @@ Entity &alloc_drop(Simulation *sim, PetalID::T drop_id) {
     return drop;
 }
 
+// (the Boulder and the Mountain are not bosses)
 bool mob_can_be_boss(MobID::T id) {
-    return id < MobID::kNumMobs;
+    return id < MobID::kNumMobs && id != MobID::kBoulder && id != MobID::kMountain;
 }
 
 bool mob_is_natural_boss(MobID::T id) {
     switch (id) {
-        case MobID::kRock: case MobID::kBoulder: case MobID::kMountain: case MobID::kCactus:
-        case MobID::kSquare: case MobID::kAntHole: case MobID::kAntBurrow: case MobID::kDigger:
-            return false;
+        case MobID::kRock: case MobID::kHornet: case MobID::kSpider:
+            return true;
         default:
-            return !MOB_DATA[id].attributes.stationary && MOB_DATA[id].rarity != RarityID::kUnique;
+            return false;
     }
 }
 
-uint32_t count_bosses(Simulation *sim) {
+void announce_natural_boss(Simulation *sim, Entity &boss) {
+    boss.boss_natural = 1;
+    sim->arena_info.set_boss_alert_mob(boss.get_mob_id());
+    sim->arena_info.set_boss_alert_count(sim->arena_info.boss_alert_count + 1);
+}
+
+float natural_boss_chance(Simulation *sim) {
+    if (count_bosses(sim, true) >= MAX_NATURAL_BOSSES) return 0;
+    uint64_t const since = sim->world_ticks - sim->last_boss_kill_tick;
+    if (sim->boss_ever_killed && since < (uint64_t) BOSS_KILL_COOLDOWN_SECONDS * TPS) return 0;
+    if (since >= (uint64_t) BOSS_BOOST_AFTER_SECONDS * TPS) return BOSS_BOOSTED_SPAWN_CHANCE;
+    return BOSS_NATURAL_SPAWN_CHANCE;
+}
+
+uint32_t count_bosses(Simulation *sim, bool natural_only) {
     uint32_t n = 0;
     sim->for_each<kMob>([&](Simulation *, Entity &mob) {
-        if (mob.get_boss() && !mob.pending_delete && !mob.has_component(kSegmented)) ++n;
+        if (!mob.get_boss() || mob.pending_delete || mob.has_component(kSegmented)) return;
+        if (natural_only && !mob.boss_natural) return;
+        ++n;
     });
     return n;
 }
@@ -60,7 +76,7 @@ static void make_boss(Entity &mob) {
     mob.set_radius(mob.get_radius() * BOSS_SIZE_MULTIPLIER);
     mob.boss_base_radius = mob.get_radius();
     mob.mass *= BOSS_SIZE_MULTIPLIER;
-    float health_multiplier = id == MobID::kShinyLadybug ? BOSS_SHINY_HEALTH_MULTIPLIER : BOSS_HEALTH_MULTIPLIER;
+    float health_multiplier = BOSS_DATA[id].health_multiplier;
     mob.health = mob.max_health = mob.max_health * health_multiplier;
     mob.boss_life_health = mob.max_health;
     mob.boss_reload_ticks = 0;
@@ -87,6 +103,8 @@ static Entity &__alloc_mob(
     mob.set_y(y);
     mob.friction = DEFAULT_FRICTION;
     mob.mass = (1 + mob.get_radius() / BASE_FLOWER_RADIUS) * (data.attributes.stationary ? 10000 : 1);
+    // the Mountain is so heavy that nothing moves it, not even the other stationary mobs it overlaps
+    if (mob_id == MobID::kMountain) mob.mass *= 100000;
     if (data.attributes.hole)
         BitMath::set(mob.flags, EntityFlags::kNoFriendlyCollision);
         
@@ -293,7 +311,7 @@ Entity &alloc_tracker_dot(Simulation *sim, Entity const &camera, Entity const &m
     dot.set_parent(camera.id);
     dot.add_component(kDot);
     // (0 is no mob: the dots of the players and of the leader have it)
-    dot.set_tracked_mob(mob.get_mob_id() + 1);
+    dot.set_tracked_mob((mob.get_mob_id() + 1) | (mob.get_boss() ? TRACKED_BOSS_BIT : 0));
     dot.tracked_target = mob.id;
     return dot;
 }

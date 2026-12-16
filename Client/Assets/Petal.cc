@@ -319,7 +319,7 @@ void draw_static_petal_single(PetalID::T id, Renderer &ctx, PetalRenderAttribute
             ctx.fill();
             break;
         }
-        case PetalID::kMythicIris:
+        case PetalID::kLegendaryIris:
             ctx.set_fill(0xff7a2fd6);
             ctx.set_stroke(0xff5f25a8);
             ctx.set_line_width(3);

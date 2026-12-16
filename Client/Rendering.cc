@@ -1,3 +1,4 @@
+#include <Client/DOM.hh>
 #include <Client/Game.hh>
 
 #include <Client/Input.hh>
@@ -204,6 +205,7 @@ void Game::render_game() {
         render_name(renderer, ent);
     });
     simulation.for_each<kChat>([](Simulation *sim, Entity const &ent){
+        if (DOM::chat_blocked()) return;
         RenderContext context(&renderer);
         renderer.translate(ent.get_x(), ent.get_y());
         renderer.scale(ent.animation);

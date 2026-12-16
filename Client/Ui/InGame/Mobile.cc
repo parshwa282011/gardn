@@ -113,7 +113,7 @@ Element *Ui::make_mobile_chat_button() {
             else if (e == Ui::kClick)
                 Input::toggle_chat = true;
         }, nullptr, { .fill = 0x40000000, .line_width = 0, .round_radius = 12.5, 
-            .should_render = [](){ return Input::is_mobile && Game::alive(); },
+            .should_render = [](){ return Input::is_mobile && Game::alive() && !DOM::chat_blocked(); },
             .h_justify = Style::Right, .v_justify = Style::Bottom,
             .no_animation = 1
         }
@@ -129,7 +129,7 @@ Element *Ui::make_mobile_fullscreen_button() {
             if (e == Ui::kClick)
                 DOM::toggle_fullscreen();
         }, nullptr, { .fill = 0x40000000, .line_width = 0, .round_radius = 12.5, 
-            .should_render = [](){ return Input::is_mobile && Game::alive(); },
+            .should_render = [](){ return Input::is_mobile && Game::alive() && !DOM::in_app(); },
             .h_justify = Style::Right, .v_justify = Style::Bottom,
             .no_animation = 1
         }

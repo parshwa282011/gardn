@@ -22,6 +22,9 @@ namespace Ui {
     extern double dt;
     extern double window_width;
     extern double window_height;
+    // pixels the interface keeps clear at the sides / top and bottom (Dynamic Island, notch, rounded corners)
+    extern double safe_x;
+    extern double safe_y;
     extern double scale;
     extern double lerp_amount;
     extern Element *focused;

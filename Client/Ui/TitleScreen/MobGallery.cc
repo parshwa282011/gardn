@@ -14,8 +14,8 @@
 
 using namespace Ui;
 
-GalleryMob::GalleryMob(MobID::T id, float w) : 
-    Element(w,w,{ .fill=0xff5a9fdb, .stroke_hsv=1, .line_width=3, .round_radius=6, .v_justify=Style::Top }), id(id) {}
+GalleryMob::GalleryMob(MobID::T id, float w, bool boss) : 
+    Element(w,w,{ .fill = boss ? 0xffc9574f : 0xff5a9fdb, .stroke_hsv=1, .line_width=3, .round_radius=6, .v_justify=Style::Top }), id(id), boss(boss) {}
 
 void GalleryMob::on_render(Renderer &ctx) {
     Element::on_render(ctx);
@@ -38,11 +38,11 @@ void GalleryMob::on_render(Renderer &ctx) {
             draw_static_mob(id, ctx, { .radius = radius, .flags = 1<<MobRenderFlags::kBodySegment, .flower_attrs = { .color = ColorID::kGray } });
         }
     }
-    if (Game::tracked_mobs[id]) {
-        // the dot the observer shows for this mob on the minimap
+    if (boss ? Game::tracked_bosses[id] : Game::tracked_mobs[id]) {
+        // the dot the observer shows for this mob (or its boss) on the minimap
         ctx.set_fill(mob_track_color(id));
-        ctx.set_stroke(0xff222222);
-        ctx.set_line_width(2.5);
+        ctx.set_stroke(boss ? 0xffff3333 : 0xff222222);
+        ctx.set_line_width(boss ? 3.5 : 2.5);
         ctx.begin_path();
         ctx.arc(width / 2 - 10, -height / 2 + 10, 7);
         ctx.fill();
@@ -51,46 +51,80 @@ void GalleryMob::on_render(Renderer &ctx) {
 }
 
 void GalleryMob::on_event(uint8_t event) {
-    if (event == kClick && Game::track_select && Game::seen_mobs[id])
+    if (event != kClick || !Game::track_select) return;
+    if (boss) {
+        if (Game::seen_bosses[id]) Game::tracked_bosses[id] ^= 1;
+    } else if (Game::seen_mobs[id])
         Game::tracked_mobs[id] ^= 1;
 }
 
-static Element *make_mob_drops(MobID::T id) {
+static Element *make_drop_row(std::vector<PetalID::T> const &ids, std::vector<float> const &chances, std::vector<uint32_t> const &counts) {
     Element *elt = new Ui::HContainer({}, 0, 6, { .h_justify = Style::Left });
-    struct MobData const &data = MOB_DATA[id];
-    StaticArray<float, MAX_DROPS_PER_MOB> const &drop_chances = MOB_DROP_CHANCES[id];
-    std::vector<uint8_t> order;
-    for (uint32_t i = 0; i < data.drops.size(); ++i)
+    std::vector<uint32_t> order;
+    for (uint32_t i = 0; i < ids.size(); ++i)
         order.push_back(i);
-    
-    std::sort(order.begin(), order.end(), [&](uint8_t a, uint8_t b) {
-        return drop_chances[a] > drop_chances[b];
+    std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+        return chances[a] > chances[b];
     });
-
-    for (uint32_t i = 0; i < data.drops.size(); ++i) {
-        uint32_t j = order[i];
+    for (uint32_t j : order) {
         elt->add_child(new Ui::VContainer({
-            new GalleryPetal(data.drops[j], 45),
-            new StaticText(12, format_pct(drop_chances[j] * 100))
+            new GalleryPetal(ids[j], 45),
+            new StaticText(12, format_pct(chances[j] * 100) + (counts[j] > 1 ? " x" + std::to_string(counts[j]) : std::string{}))
         }, 0, 5, { .h_justify = Style::Left }));
     }
     return elt;
 }
 
-static Element *make_mob_stat_container(MobID::T id) {
+// the drops of the mob, or of its boss version (from its own loot table, chances per boss)
+static Element *make_mob_drops(MobID::T id, bool boss) {
+    std::vector<PetalID::T> ids;
+    std::vector<float> chances;
+    std::vector<uint32_t> counts;
+    if (boss) {
+        BossData const &data = BOSS_DATA[id];
+        for (uint32_t i = 0; i < data.drops.size(); ++i) {
+            ids.push_back(data.drops[i].id);
+            chances.push_back(boss_drop_chance(id, i));
+            counts.push_back(1);
+        }
+    } else {
+        struct MobData const &data = MOB_DATA[id];
+        for (uint32_t i = 0; i < data.drops.size(); ++i) {
+            ids.push_back(data.drops[i]);
+            chances.push_back(MOB_DROP_CHANCES[id][i]);
+            counts.push_back(1);
+        }
+        for (struct FixedDrop const &drop : data.fixed_drops) {
+            ids.push_back(drop.id);
+            chances.push_back(drop.chance);
+            counts.push_back(drop.count);
+        }
+    }
+    return make_drop_row(ids, chances, counts);
+}
+
+static std::string _scaled_range(RangeValue const &v, float mult) {
+    return RangeValue(v.lower * mult, v.upper * mult).to_string();
+}
+
+static Element *make_mob_stat_container(MobID::T id, bool boss) {
     std::vector<Ui::Element *> stats;
     struct MobData const &mob_data = MOB_DATA[id];
     struct MobAttributes const &attrs = mob_data.attributes;
+    // (the multipliers of make_boss in Server/Spawn.cc)
+    float const health_mult = boss ? BOSS_DATA[id].health_multiplier : 1;
+    float const damage_mult = boss ? BOSS_DAMAGE_MULTIPLIER : 1;
+    float const xp_mult = boss ? BOSS_SCORE_MULTIPLIER : 1;
     if (mob_data.health.lower > 0) {
         stats.push_back(new Ui::HContainer({
             new Ui::StaticText(12, "Health: ", { .fill = 0xff77ff77 }),
-            new Ui::StaticText(12, mob_data.health.to_string())
+            new Ui::StaticText(12, _scaled_range(mob_data.health, health_mult))
         }, 0, 0, { .h_justify = Style::Left }));
     }
     if (mob_data.damage > 0) {
         stats.push_back(new Ui::HContainer({
             new Ui::StaticText(12, "Damage: ", { .fill = 0xffff7777 }),
-            new Ui::StaticText(12, format_number(mob_data.damage))
+            new Ui::StaticText(12, format_number(mob_data.damage * damage_mult))
         }, 0, 0, { .h_justify = Style::Left }));
     }
     if (attrs.poison_damage.damage > 0) {
@@ -102,38 +136,53 @@ static Element *make_mob_stat_container(MobID::T id) {
     if (mob_data.xp > 0) {
         stats.push_back(new Ui::HContainer({
             new Ui::StaticText(12, "XP: ", { .fill = 0xff7777ff }),
-            new Ui::StaticText(12, format_score(mob_data.xp))
+            new Ui::StaticText(12, format_score(mob_data.xp * xp_mult))
+        }, 0, 0, { .h_justify = Style::Left }));
+    }
+    if (boss) {
+        stats.push_back(new Ui::StaticText(12, "Leaves you alone until you hit it", { .fill = 0xffcccccc, .h_justify = Style::Left }));
+        stats.push_back(new Ui::HContainer({
+            new Ui::StaticText(12, "Size: ", { .fill = 0xffffd363 }),
+            new Ui::StaticText(12, format_number(BOSS_SIZE_MULTIPLIER) + "x")
         }, 0, 0, { .h_justify = Style::Left }));
     }
     return new Ui::VContainer(stats, 0, 2, { .h_justify = Style::Left });
 }
 
-static Element *make_mob_card(MobID::T id) {
-    Element *elt = new Ui::VContainer({
+static Element *make_mob_info(MobID::T id, bool boss) {
+    struct MobData const &mob_data = MOB_DATA[id];
+    uint8_t const rarity = boss ? BOSS_DATA[id].rarity : mob_data.rarity;
+    std::string const name = boss ? boss_name(id) : std::string{mob_data.name};
+    std::string const description = boss ? BOSS_DATA[id].ability : mob_data.description;
+    return new Ui::VContainer({
         new Ui::Element(300,0),
         new Ui::HFlexContainer(
             new Ui::VContainer({
-                new Ui::StaticText(18, MOB_DATA[id].name, { .fill = 0xffffffff, .h_justify = Style::Left }),
-                new Ui::StaticText(14, RARITY_NAMES[MOB_DATA[id].rarity], { .fill = RARITY_COLORS[MOB_DATA[id].rarity], .h_justify = Style::Left }),
+                new Ui::StaticText(18, name, { .fill = boss ? 0xffff5555 : 0xffffffff, .h_justify = Style::Left }),
+                new Ui::StaticText(14, RARITY_NAMES[rarity], { .fill = RARITY_COLORS[rarity], .h_justify = Style::Left }),
                 new Ui::Element(0,2),
-                new Ui::StaticParagraph(220, 14, MOB_DATA[id].description, { .h_justify = Style::Left })
+                new Ui::StaticParagraph(220, 14, description, { .h_justify = Style::Left })
             }, 0, 5),
-            new GalleryMob(id, 60),
+            new GalleryMob(id, 60, boss),
             10, 10
         ),
         new Ui::Element(0,10),
-        make_mob_stat_container(id),
+        make_mob_stat_container(id, boss),
         new Ui::Element(0,10),
-        make_mob_drops(id)
+        make_mob_drops(id, boss)
     }, 10, 0, { .fill = 0x33000000, .stroke_hsv = 1, .line_width = 3, .round_radius = 6, .v_justify = Style::Top, .no_animation = 1 });
+}
+
+// the card of a mob, or of its boss: a "?" until the player saw one die
+static Element *make_mob_card(MobID::T id, bool boss) {
     Element *chooser = new Ui::Choose(
         new Ui::VContainer({
             new Ui::Element(300,5),
             new Ui::StaticText(16, "?"),
             new Ui::Element(300,5)
         }, 10, 0, { .fill = 0x33000000, .stroke_hsv = 1, .line_width = 3, .round_radius = 6, .v_justify = Style::Top, .no_animation = 1 }),
-        elt,
-        [=](){ return Game::seen_mobs[id]; }
+        make_mob_info(id, boss),
+        [=](){ return boss ? Game::seen_bosses[id] : Game::seen_mobs[id]; }
     );
     chooser->style.v_justify = Style::Top;
     chooser->style.no_animation = 1;
@@ -152,7 +201,18 @@ static Element *make_scroll() {
     });
 
     for (MobID::T i = 0; i < MobID::kNumMobs; ++i) 
-        elt->add_child(make_mob_card(id_list[i]));
+        elt->add_child(make_mob_card(id_list[i], false));
+
+    // the bosses (only MobID::gallery_boss) have rows of their own below the mobs, by boss rarity
+    std::vector<MobID::T> bosses;
+    for (MobID::T i = 0; i < MobID::kNumMobs; ++i)
+        if (MobID::gallery_boss(i)) bosses.push_back(i);
+    std::stable_sort(bosses.begin(), bosses.end(), [](MobID::T a, MobID::T b) {
+        return BOSS_DATA[a].rarity < BOSS_DATA[b].rarity;
+    });
+    elt->add_child(new Ui::StaticText(20, "Bosses", { .fill = 0xffff5555, .v_justify = Style::Top }));
+    for (MobID::T id : bosses)
+        elt->add_child(make_mob_card(id, true));
 
     return new Ui::ScrollContainer(elt, 300);
 }

@@ -973,7 +973,7 @@ std::array<struct PetalData, PetalID::kNumPetals> const PETAL_DATA = {{
         .count = 1,
         .rarity = RarityID::kMythic,
         .attributes = {
-            .period = 20.0,
+            .period = 15.0,
             .defend_only = 1,
             .no_collision = 1
         }
@@ -1015,7 +1015,7 @@ std::array<struct PetalData, PetalID::kNumPetals> const PETAL_DATA = {{
         .radius = 10.0,
         .reload = 2.5,
         .count = 1,
-        .rarity = RarityID::kLegendary,
+        .rarity = RarityID::kMythic,
         .attributes = {
             .defend_only = 1,
             .drop_luck = 2
@@ -1075,7 +1075,7 @@ std::array<struct MobData, MobID::kNumMobs> const MOB_DATA = {{
         .radius = {19.0},
         .xp = 5,
         .drops = {
-            PetalID::kTwin, PetalID::kIris, PetalID::kWing, PetalID::kFaster, PetalID::kTriplet
+            PetalID::kTwin, PetalID::kIris, PetalID::kWing, PetalID::kFaster, PetalID::kTriplet, PetalID::kClover
         }, 
         .attributes = {}
     },
@@ -1277,7 +1277,7 @@ std::array<struct MobData, MobID::kNumMobs> const MOB_DATA = {{
         .radius = {32.0, 48.0},
         .xp = 5,
         .drops = {
-            PetalID::kSand, PetalID::kFaster, PetalID::kStick, PetalID::kLargeWeb
+            PetalID::kSand, PetalID::kFaster, PetalID::kStick, PetalID::kLargeWeb, PetalID::kFastest
         },
         .attributes = {}
     },
@@ -1421,13 +1421,17 @@ std::array<struct MobData, MobID::kNumMobs> const MOB_DATA = {{
     {
         .name = "Mountain",
         .description = "A boulder, but 5 times bigger. It also doesn't do much.",
-        .rarity = RarityID::kLegendary,
+        .rarity = RarityID::kEpic,
         .health = {2000.0, 3000.0},
         .damage = 10.0,
         .radius = {400.0, 500.0},
         .xp = 1000,
         .drops = {},
-        .drops = {},
+        // always 3 Rocks and a Heaviest, and now and then a Sponge or a Mythic Sponge
+        .fixed_drops = {
+            { PetalID::kRock, 1, 3 }, { PetalID::kHeaviest, 1, 1 },
+            { PetalID::kSponge, 0.10 }, { PetalID::kMythicSponge, 0.03 }
+        },
         .attributes = {
             .stationary = 1
         }
@@ -1499,6 +1503,124 @@ std::array<StaticArray<float, MAX_DROPS_PER_MOB>, MobID::kNumMobs> const MOB_DRO
     }
     return ret;
 }();
+
+// The default chance per boss kill of a petal in a boss' loot table, by the boss' rarity
+// (Legendary, Mythic) and the petal's rarity (Common ... Mythic, Unique)
+static float const BOSS_RARITY_CHANCES[2][RarityID::kNumRarities] = {
+    /* Legendary boss */ { 1, 1, 0.50, 0.20, 0.05, 0.01, 1 },
+    /* Mythic boss    */ { 1, 1, 1.00, 0.50, 0.15, 0.04, 1 },
+};
+
+// Final: Rock, Hornet, Spider (the only bosses that come by themselves). The others are
+// still placeholders (the mob's own drops at the default chances), only the dev menu makes them. A drop is { PetalID, chance } or { PetalID } for the
+// default chance above. The chance is per boss kill (a segmented boss splits it over its segments).
+std::array<struct BossData, MobID::kNumMobs> const BOSS_DATA = {{
+    /* Baby Ant */ { RarityID::kLegendary,
+        "Charges in a straight line at its target and calls in three more of itself.",
+        { {PetalID::kLight}, {PetalID::kLeaf}, {PetalID::kTwin}, {PetalID::kRice}, {PetalID::kTriplet} } },
+    /* Worker Ant */ { RarityID::kLegendary,
+        "Charges in a straight line at its target and calls in three more of itself.",
+        { {PetalID::kLight}, {PetalID::kLeaf}, {PetalID::kTwin}, {PetalID::kCorn}, {PetalID::kBone} } },
+    /* Soldier Ant */ { RarityID::kLegendary,
+        "Charges in a straight line at its target and calls in three more of itself.",
+        { {PetalID::kTwin}, {PetalID::kIris}, {PetalID::kWing}, {PetalID::kFaster}, {PetalID::kTriplet} } },
+    /* Bee */ { RarityID::kLegendary,
+        "Charges at its target every few seconds.",
+        { {PetalID::kLight}, {PetalID::kStinger}, {PetalID::kTwin}, {PetalID::kWing}, {PetalID::kPinger}, {PetalID::kHoney} } },
+    /* Ladybug */ { RarityID::kLegendary,
+        "Calls in spiders to fight for it.",
+        { {PetalID::kLight}, {PetalID::kRose}, {PetalID::kTwin}, {PetalID::kBubble} } },
+    /* Beetle */ { RarityID::kLegendary,
+        "Runs to where you are going, not where you are.",
+        { {PetalID::kIris}, {PetalID::kSalt}, {PetalID::kWing}, {PetalID::kTriplet}, {PetalID::kMassiveBeetleEgg} } },
+    /* Massive Ladybug */ { RarityID::kLegendary,
+        "Calls in spiders to fight for it.",
+        { {PetalID::kRose}, {PetalID::kDahlia}, {PetalID::kBubble}, {PetalID::kAzalea}, {PetalID::kButterfly}, {PetalID::kObserver} } },
+    /* Massive Beetle */ { RarityID::kLegendary,
+        "Runs to where you are going, not where you are.",
+        { {PetalID::kIris}, {PetalID::kWing}, {PetalID::kBlueIris}, {PetalID::kTriplet}, {PetalID::kBeetleEgg}, {PetalID::kThirdEye} } },
+    /* Dark Ladybug */ { RarityID::kLegendary,
+        "Calls in spiders to fight for it.",
+        { {PetalID::kDahlia}, {PetalID::kWing}, {PetalID::kYinYang}, {PetalID::kAzalea}, {PetalID::kTriplet} } },
+    /* Hornet */ { RarityID::kLegendary,
+        "Keeps its distance and fires a big missile at its target, and now and then a ring of big missiles all around. Lunges at its target with its stinger now and then.",
+        { {PetalID::kHomingMissile}, {PetalID::kGuidedMissile}, {PetalID::kAntennae}, {PetalID::kObserver}, {PetalID::kLegendaryDandelion}, {PetalID::kMissile, 1} },
+        BOSS_HORNET_HEALTH_MULTIPLIER, RarityID::kEpic },
+    /* Cactus */ { RarityID::kLegendary,
+        "Slowly swells up and shrinks back.",
+        { {PetalID::kStinger}, {PetalID::kYucca}, {PetalID::kCactus}, {PetalID::kPoisonCactus}, {PetalID::kTricac} } },
+    /* Rock */ { RarityID::kLegendary,
+        "No ability.",
+        { {PetalID::kRock}, {PetalID::kHeaviest}, {PetalID::kMythicSponge}, {PetalID::kSponge} } },
+    /* (the Boulder is not a boss) */ { RarityID::kLegendary,
+        "",
+        {} },
+    /* Centipede */ { RarityID::kLegendary,
+        "Charges at its target every few seconds.",
+        { {PetalID::kLight}, {PetalID::kTwin}, {PetalID::kLeaf}, {PetalID::kPeas}, {PetalID::kTriplet}, {PetalID::kGoldenLeaf} } },
+    /* Evil Centipede */ { RarityID::kLegendary,
+        "Charges at its target every few seconds.",
+        { {PetalID::kIris}, {PetalID::kPoisonPeas}, {PetalID::kBlueIris}, {PetalID::kTriplet}, {PetalID::kLightning} } },
+    /* Desert Centipede */ { RarityID::kLegendary,
+        "Charges at its target every few seconds.",
+        { {PetalID::kSand}, {PetalID::kFaster}, {PetalID::kSalt}, {PetalID::kStick}, {PetalID::kPowder} } },
+    /* Sandstorm */ { RarityID::kLegendary,
+        "Summons more sandstorms.",
+        { {PetalID::kSand}, {PetalID::kFaster}, {PetalID::kStick}, {PetalID::kLargeWeb} } },
+    /* Scorpion */ { RarityID::kLegendary,
+        "Fires three missiles at its target and charges now and then.",
+        { {PetalID::kIris}, {PetalID::kPincer}, {PetalID::kTriplet}, {PetalID::kLotus}, {PetalID::kGuidedMissile} } },
+    /* Spider */ { RarityID::kLegendary,
+        "Throws webs that land around its target, stops to lay a ring of webs around itself and charges now and then. It turns slowly when it is fast.",
+        { {PetalID::kLegendaryIris}, {PetalID::kTriweb}, {PetalID::kFastest}, {PetalID::kLargeWeb}, {PetalID::kTriplet}, {PetalID::kFaster} },
+        BOSS_SPIDER_HEALTH_MULTIPLIER, RarityID::kEpic, BOSS_SPIDER_SPEED_MULTIPLIER },
+    /* Ant Hole */ { RarityID::kLegendary,
+        "Lets out boss ants, and a boss Digger when it breaks.",
+        { {PetalID::kIris}, {PetalID::kWing}, {PetalID::kAntEgg}, {PetalID::kTriplet}, {PetalID::kSoil} } },
+    /* Queen Ant */ { RarityID::kLegendary,
+        "Makes soldier ants and calls in another queen.",
+        { {PetalID::kTwin}, {PetalID::kIris}, {PetalID::kWing}, {PetalID::kAntEgg}, {PetalID::kTringer} } },
+    /* Shiny Ladybug */ { RarityID::kLegendary,
+        "Comes back to life like a Yggdrasil, with half the health each time.",
+        { {PetalID::kDahlia}, {PetalID::kWing}, {PetalID::kBubble}, {PetalID::kYggdrasil} },
+        BOSS_SHINY_HEALTH_MULTIPLIER },
+    /* Square */ { RarityID::kLegendary,
+        "No ability.",
+        { {PetalID::kSquare} } },
+    /* Digger */ { RarityID::kLegendary,
+        "Fights everything around it and hurts all mobs and flowers near it every second.",
+        { {PetalID::kCutter}, {PetalID::kUranium} } },
+    /* Fire Ant */ { RarityID::kLegendary,
+        "Sends 5% of the damage it takes back.",
+        { {PetalID::kYucca}, {PetalID::kWing}, {PetalID::kLotus}, {PetalID::kBone} } },
+    /* Ant Burrow */ { RarityID::kLegendary,
+        "Lets out boss fire ants, and a boss Digger when it breaks.",
+        { {PetalID::kSalt}, {PetalID::kAntEgg}, {PetalID::kOldLightning}, {PetalID::kMagnet} } },
+    /* (the Mountain is not a boss) */ { RarityID::kLegendary,
+        "",
+        {} },
+    /* Bumblebee */ { RarityID::kLegendary,
+        "No ability.",
+        { {PetalID::kStinger}, {PetalID::kWing}, {PetalID::kHoney} } },
+    /* Tank */ { RarityID::kLegendary,
+        "No ability.",
+        { {PetalID::kMissile}, {PetalID::kGuidedMissile}, {PetalID::kHomingMissile} } },
+}};
+
+std::string boss_name(MobID::T mob_id) {
+    return std::string{"Boss "} + MOB_DATA[mob_id].name;
+}
+
+float boss_drop_chance(MobID::T mob_id, uint32_t i) {
+    BossData const &data = BOSS_DATA[mob_id];
+    BossDrop const &drop = data.drops[i];
+    float chance = drop.chance;
+    if (chance < 0) {
+        uint32_t row = data.rarity >= RarityID::kMythic ? 1 : 0;
+        chance = BOSS_RARITY_CHANCES[row][PETAL_DATA[drop.id].rarity];
+    }
+    return fclamp(chance, 0, 1);
+}
 
 uint32_t score_to_pass_level(uint32_t level) {
     return (uint32_t)(pow(1.06, level - 1) * level) + 3;

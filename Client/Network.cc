@@ -39,6 +39,16 @@ void Game::on_message(uint8_t *ptr, uint32_t len) {
             simulation.arena_info.read(&reader, !seen_arena);
             break;
         }
+        case Clientbound::kWorldBusy: {
+            uint8_t const wanted = reader.read<uint8_t>();
+            uint8_t const on = reader.read<uint8_t>();
+            auto const name = [](uint8_t mode) {
+                return mode == Gamemode::kTDM ? "TDM" : "Sandbox";
+            };
+            Game::show_notice(std::string("Too many servers on right now: ") + name(wanted) +
+                " can't start while " + name(on) + " is in use. Please use FFA or " + name(on) + ".");
+            break;
+        }
         case Clientbound::kVoiceRelay: {
             // a piece of the handshake of a nearby player's voice connection
             uint32_t from = reader.read<uint32_t>();
@@ -80,6 +90,13 @@ void Game::send_inputs() {
         uint8_t byte = 0;
         for (uint32_t bit = 0; bit < 8 && i * 8 + bit < MobID::kNumMobs; ++bit)
             if (Game::tracked_mobs[i * 8 + bit]) BitMath::set(byte, bit);
+        writer.write<uint8_t>(byte);
+    }
+    // the bosses the observer shows (selected apart from the mobs, see Server/Process/Tracking.cc)
+    for (uint32_t i = 0; i < TRACKED_MOB_MASK_BYTES; ++i) {
+        uint8_t byte = 0;
+        for (uint32_t bit = 0; bit < 8 && i * 8 + bit < MobID::kNumMobs; ++bit)
+            if (Game::tracked_bosses[i * 8 + bit]) BitMath::set(byte, bit);
         writer.write<uint8_t>(byte);
     }
     socket.send(writer.packet, writer.at - writer.packet);
@@ -150,7 +167,7 @@ void Game::save_progress() {
     socket.send(writer.packet, writer.at - writer.packet);
 }
 
-// the developer menu: the server only listens to these in the sandbox
+// the developer menu: the server only listens to these in the sandbox and to a developer account
 static void send_dev(uint8_t command, uint32_t arg, bool has_arg, bool big = false) {
     Writer writer(static_cast<uint8_t *>(OUTGOING_PACKET));
     if (!Game::alive()) return;
@@ -186,6 +203,28 @@ void Game::send_dev_squad_join(std::string const &code) {
     writer.write<uint8_t>(Serverbound::kDevCommand);
     writer.write<uint8_t>(DevCommandID::kSquadJoin);
     writer.write<std::string>(code.substr(0, SQUAD_CODE_LENGTH));
+    Game::socket.send(writer.packet, writer.at - writer.packet);
+}
+
+void Game::send_dev_toggle_skin() { send_dev(DevCommandID::kToggleSkin, 0, false); }
+void Game::send_dev_drops(uint8_t mode, uint8_t petal, uint8_t count) {
+    if (!Game::alive()) return;
+    Writer writer(static_cast<uint8_t *>(OUTGOING_PACKET));
+    writer.write<uint8_t>(Serverbound::kDevCommand);
+    writer.write<uint8_t>(DevCommandID::kSetDrops);
+    writer.write<uint8_t>(mode);
+    writer.write<uint8_t>(petal);
+    writer.write<uint8_t>(count);
+    Game::socket.send(writer.packet, writer.at - writer.packet);
+}
+void Game::send_dev_restore(std::string const &uuid, std::string const &petal_ids, uint8_t level) {
+    if (!Game::alive()) return;
+    Writer writer(static_cast<uint8_t *>(OUTGOING_PACKET));
+    writer.write<uint8_t>(Serverbound::kDevCommand);
+    writer.write<uint8_t>(DevCommandID::kRestore);
+    writer.write<std::string>(uuid.substr(0, MAX_UUID_LENGTH));
+    writer.write<std::string>(petal_ids.substr(0, MAX_COMMAND_LENGTH));
+    writer.write<uint8_t>(level);
     Game::socket.send(writer.packet, writer.at - writer.packet);
 }
 

@@ -25,6 +25,9 @@ void Simulation::reset() {
     spatial_hash.refresh(ARENA_WIDTH, ARENA_HEIGHT);
     zone_mob_counts = {0};
     zone_drop_luck = {0};
+    world_ticks = 0;
+    last_boss_kill_tick = 0;
+    boss_ever_killed = 0;
     #endif
 }
 
@@ -84,6 +87,11 @@ void Simulation::tick() {
         active_entities.push(entities[i].id.id);
     }
     on_tick();
+}
+
+void Simulation::for_each_allocated(std::function<void(Simulation *, Entity &)> cb) {
+    for (EntityID::id_type i = 1; i < ENTITY_CAP; ++i)
+        if (BitMath::at_arr(entity_tracker.data(), i)) cb(this, entities[i]);
 }
 
 void Simulation::for_each_entity(std::function<void(Simulation *, Entity &)> cb) { \

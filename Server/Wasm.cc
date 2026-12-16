@@ -62,13 +62,16 @@ extern "C" {
         LOADING_SAVES[ws_id].push_back(progress);
     }
 
-    // status: 1 accepted, 2 expired, 3 master unreachable, anything else refused
+    // status: 1 accepted, 2 expired, 3 master unreachable, anything else refused; 16 is added
+    // when the account is a developer (accounts.is_dev on the master)
     void account_loaded(int ws_id, int status) {
+        bool const is_dev = (status & 16) != 0;
+        status &= 15;
         std::vector<PlayerProgress> saves = std::move(LOADING_SAVES[ws_id]);
         LOADING_SAVES.erase(ws_id);
         auto iter = WS_MAP.find(ws_id);
         if (iter == WS_MAP.end()) return; // the player left while we waited
-        iter->second->getUserData()->on_account(status, saves);
+        iter->second->getUserData()->on_account(status, saves, is_dev);
     }
 
     // The answer to Master::request_restore: the save it hands over (if any)
@@ -100,7 +103,9 @@ extern "C" {
 
     bool restore_player(uint8_t gamemode, EntityID::hash_type hash, EntityID::id_type id, uint32_t score, PetalID::T *loadout_ids) {
         if (gamemode >= Gamemode::kNumGamemodes) return false;
-        Simulation *sim = &Server::games[gamemode].simulation;
+        GameInstance *game = Server::games.find(gamemode);
+        if (game == nullptr) return false;
+        Simulation *sim = &game->simulation;
         if (id >= ENTITY_CAP) return false;
         EntityID player_id = EntityID(id, hash);
         if (!sim->ent_alive(player_id)) return false;
@@ -221,7 +226,8 @@ void Server::init() {
         });
     });
 
-    for (GameInstance &game : Server::games) game.init();
+    // TDM and the sandbox are made when somebody goes there (Server::Games)
+    Server::games.open(Gamemode::kFFA);
     Server::run();
 }
 
@@ -321,16 +327,46 @@ EM_JS(void, master_init_js, (), {
         if (!M.secret)
             console.log("SERVER_SECRET is not set: accounts will not work");
 
-        M.call = async function(path, body) {
-            const r = await fetch(M.url + path, {
-                method: "POST",
-                headers: { "content-type": "application/json", "x-server-secret": M.secret },
-                body: JSON.stringify(body)
+        /* a master on another machine: its certificate has to be signed by ours, and is
+           checked against this name (the address may be a bare IP) */
+        const ca = process.env["MASTER_CA"] ? fs.readFileSync(process.env["MASTER_CA"]) : null;
+        M.call = function(path, body) {
+            return new Promise(function(resolve, reject) {
+                const text = JSON.stringify(body);
+                const to = new URL(M.url + path);
+                const options = {
+                    "method": "POST",
+                    "headers": { "content-type": "application/json", "content-length": Buffer.byteLength(text), "x-server-secret": M.secret }
+                };
+                if (to.protocol === "https:") {
+                    if (ca) options["ca"] = ca;
+                    if (process.env["MASTER_TLS_NAME"]) options["servername"] = process.env["MASTER_TLS_NAME"];
+                }
+                const req = require(to.protocol === "https:" ? "https" : "http").request(to, options, function(r) {
+                    const chunks = [];
+                    r.on("data", function(c) { chunks.push(c); });
+                    r.on("end", function() {
+                        let j = {};
+                        try { j = JSON.parse(Buffer.concat(chunks).toString()); } catch (e) {}
+                        resolve([r.statusCode, j]);
+                    });
+                });
+                req.setTimeout(15000, function() { req.destroy(new Error("timed out")); });
+                req.on("error", reject);
+                req.end(text);
             });
-            let j = {};
-            try { j = await r.json(); } catch (e) {}
-            return [r.status, j];
         };
+        /* MASTER_READONLY=1 (a test server): the master is only asked who a player is and
+           what saves they have. What happens here stays in this process until it stops */
+        M.readonly = process.env["MASTER_READONLY"] === "1";
+        M.local = new Map(); /* uuid -> what changed here and what the master listed */
+        M.overlay = function(uuid) {
+            let o = M.local.get(uuid);
+            if (!o) { o = { add: new Map(), remove: new Set(), seen: new Map() }; M.local.set(uuid, o); }
+            return o;
+        };
+        if (M.readonly)
+            console.log("MASTER_READONLY: progress is not saved to the accounts");
         M.entry = function(uuid) {
             let e = M.pending.get(uuid);
             if (!e) { e = { add: new Map(), remove: new Set(), tries: 0, kills: 0, best: 0 }; M.pending.set(uuid, e); }
@@ -358,6 +394,14 @@ EM_JS(void, master_init_js, (), {
                 M.pending.forEach(function(e, uuid) { if (!only || uuid === only) taken.push([uuid, e]); });
                 if (!taken.length) return;
                 taken.forEach(function(t) { M.pending.delete(t[0]); });
+                if (M.readonly) {
+                    taken.forEach(function(t) {
+                        const o = M.overlay(t[0]);
+                        t[1].remove.forEach(function(id) { o.add.delete(id); o.remove.add(id); });
+                        t[1].add.forEach(function(save, id) { o.remove.delete(id); o.add.set(id, save); });
+                    });
+                    return;
+                }
                 const changes = taken.map(function(t) {
                     const c = { "uuid": t[0], "add": Array.from(t[1].add.values()), "remove": Array.from(t[1].remove) };
                     /* kills since the last report; the master adds up the saves itself */
@@ -392,9 +436,16 @@ EM_JS(void, master_init_js, (), {
             let status = 3, save = null;
             try {
                 await M.flush(uuid); /* a save made a moment ago has to be there */
-                const r = await M.call("/srv/gardn/take", { "uuid": uuid, "save_id": id, "mythic_ids": M.mythic });
-                if (r[0] === 200 && r[1]["ok"]) { status = 1; save = r[1]["save"]; }
-                else if (r[0] === 404) status = 4;
+                if (M.readonly) {
+                    const o = M.overlay(uuid);
+                    save = o.add.get(id) || (!o.remove.has(id) && o.seen.get(id)) || null;
+                    status = save ? 1 : 4;
+                    if (save) { o.add.delete(id); o.remove.add(id); }
+                } else {
+                    const r = await M.call("/srv/gardn/take", { "uuid": uuid, "save_id": id, "mythic_ids": M.mythic });
+                    if (r[0] === 200 && r[1]["ok"]) { status = 1; save = r[1]["save"]; }
+                    else if (r[0] === 404) status = 4;
+                }
             } catch (e) { console.log("master unreachable:", e.message); }
             if (status === 1 && !Module.ws_connections[wsId]) {
                 /* the player left while we waited: the save goes back */
@@ -413,16 +464,24 @@ EM_JS(void, master_init_js, (), {
             _restore_done(wsId, status);
         };
         M.load = async function(wsId, uuid, plp) {
-            let status = 3, saves = [];
+            let status = 3, saves = [], isDev = false;
             try {
                 await M.flush(uuid); /* unflushed saves of this account must be visible */
                 const r = await M.call("/srv/gardn/load", { "uuid": uuid, "pl_p": plp });
                 const st = r[0], j = r[1];
-                if (st === 200 && j["ok"]) { status = 1; saves = j["saves"] || []; }
+                if (st === 200 && j["ok"]) { status = 1; saves = j["saves"] || []; isDev = j["is_dev"] === true; }
                 else if (st === 401 && j["error"] === "expired") status = 2;
                 else if (st === 401) status = 4;
                 else status = 3; /* 403 = our own secret is wrong, 5xx = master trouble */
             } catch (e) { console.log("master unreachable:", e.message); }
+            if (status === 1 && M.readonly) {
+                const o = M.overlay(uuid);
+                saves.forEach(function(s) { o.seen.set(String(s["save_id"] || ""), s); });
+                saves = saves.filter(function(s) {
+                    const id = String(s["save_id"] || "");
+                    return !o.remove.has(id) && !o.add.has(id);
+                }).concat(Array.from(o.add.values()));
+            }
             const ptr = _malloc(32);
             if (status === 1) {
                 for (const s of saves) {
@@ -436,7 +495,7 @@ EM_JS(void, master_init_js, (), {
                 }
             }
             _free(ptr);
-            _account_loaded(wsId, status);
+            _account_loaded(wsId, status | (isDev ? 16 : 0));
         };
         /* names that leave this process are quoted so the closure compiler keeps them */
         setInterval(function() { M.flush(); }, 60000).unref();
@@ -504,7 +563,7 @@ void Master::backup(std::vector<BackupPlayer> const &players) {
     json += "]}";
     EM_ASM({
         const M = Module.master;
-        if (M.backup_busy) return;
+        if (M.readonly || M.backup_busy) return;
         M.backup_busy = true;
         M.call("/srv/gardn/backup", JSON.parse(UTF8ToString($0))).then(function(r) {
             if (r[0] !== 200 && !M.backup_failed) console.log("crash backup refused by the master (" + r[0] + ")");
@@ -514,14 +573,6 @@ void Master::backup(std::vector<BackupPlayer> const &players) {
             M.backup_failed = true;
         }).finally(function() { M.backup_busy = false; });
     }, json.c_str());
-}
-
-// SUMMON_PASSWORD comes from the .env that master_init_js loaded into process.env
-bool Master::summon_password_ok(std::string const &given) {
-    return EM_ASM_INT({
-        const want = process.env["SUMMON_PASSWORD"] || "";
-        return want.length > 0 && UTF8ToString($0) === want ? 1 : 0;
-    }, given.c_str()) == 1;
 }
 
 WebSocketServer Server::server;

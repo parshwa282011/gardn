@@ -43,6 +43,12 @@ namespace Ui {
         virtual void on_render(Renderer &) override;
     };
 
+    class AutoDeleteTimer final : public Element {
+    public:
+        AutoDeleteTimer(float);
+        virtual void on_render(Renderer &) override;
+    };
+
     class MobileJoyStick final : public Element {
         float joystick_x;
         float joystick_y;
@@ -67,6 +73,11 @@ namespace Ui {
     Element *make_sandbox_exit();
     Element *make_overlevel_indicator();
     Element *make_saving_indicator();
+    // the wait before auto-delete takes the Legendary or better drop under the flower
+    Element *make_auto_delete_indicator();
+    // the menu of the C key: the petals auto-delete takes (Ui/TitleScreen/PetalGallery.cc)
+    Element *make_auto_delete_menu();
+    bool auto_delete_menu_contains_mouse();
     Element *make_mobile_attack_button();
     Element *make_mobile_defend_button();
     Element *make_mobile_swap_all_button();

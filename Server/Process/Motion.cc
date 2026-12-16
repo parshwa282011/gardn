@@ -2,6 +2,7 @@
 
 #include <Shared/Simulation.hh>
 #include <Shared/Entity.hh>
+#include <Shared/StaticData.hh>
 
 void tick_entity_motion(Simulation *sim, Entity &ent) {
     if (ent.pending_delete) return;
@@ -14,7 +15,9 @@ void tick_entity_motion(Simulation *sim, Entity &ent) {
         --ent.honey_ticks;
     }
     ent.velocity *= (1 - ent.friction);
-    ent.velocity += (ent.acceleration * ent.speed_ratio);
+    float speed = ent.speed_ratio;
+    if (ent.has_component(kMob) && ent.get_boss()) speed *= BOSS_DATA[ent.get_mob_id()].speed_multiplier;
+    ent.velocity += (ent.acceleration * speed);
     ent.set_x(ent.get_x() + ent.velocity.x + ent.collision_velocity.x);
     ent.set_y(ent.get_y() + ent.velocity.y + ent.collision_velocity.y);
     ent.collision_velocity *= 0.5;

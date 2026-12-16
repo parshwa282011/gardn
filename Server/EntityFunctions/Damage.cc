@@ -40,6 +40,24 @@ game_tick_t get_sponge_period(Simulation *sim, Entity &player) {
     return best;
 }
 
+// A boss that is hit leaves the ones that did not do it alone: the player that hit it (or whose
+// petal did) is who it goes after. A hit from anything but a player does not wake it. For a
+// segmented boss every segment up to the head remembers it (the head is the one that fights)
+static void _provoke_boss(Simulation *sim, Entity &boss, EntityID const atk_id) {
+    if (!sim->ent_alive(atk_id)) return;
+    Entity &attacker = sim->get_ent(atk_id);
+    EntityID owner = attacker.has_component(kPetal) ? attacker.get_parent() : atk_id;
+    if (!sim->ent_alive(owner)) return;
+    Entity const &player = sim->get_ent(owner);
+    if (!player.has_component(kFlower) || player.has_component(kMob)) return;
+    Entity *seg = &boss;
+    for (uint32_t i = 0; seg != nullptr && i < 256; ++i) {
+        boss_add_aggro(*seg, owner);
+        if (!seg->has_component(kSegmented) || !sim->ent_alive(seg->get_seg_head())) break;
+        seg = &sim->get_ent(seg->get_seg_head());
+    }
+}
+
 void inflict_damage(Simulation *sim, EntityID const atk_id, EntityID const def_id, float amt, uint8_t type) {
     if (amt <= 0) return;
     if (!sim->ent_alive(def_id)) return;
@@ -84,6 +102,7 @@ void inflict_damage(Simulation *sim, EntityID const atk_id, EntityID const def_i
     float old_health = defender.health;
     defender.health = fclamp(defender.health - amt, 0, defender.health);  
     amt -= old_health - defender.health;
+    if (defender.has_component(kMob) && defender.get_boss()) _provoke_boss(sim, defender, atk_id);
     //ant hole spawns
     //floor start, ceil end
     if (defender.has_component(kMob) && defender.get_mob_id() == MobID::kAntHole) {
@@ -104,6 +123,9 @@ void inflict_damage(Simulation *sim, EntityID const atk_id, EntityID const def_i
                 }, boss_hole);
                 child.set_parent(defender.id);
                 child.target = defender.target;
+                // (they come out because the hole was hit: they fight at once, whoever hit it)
+                child.boss_provoked = 1;
+                child.boss_aggro = defender.boss_aggro;
             }
         }
     }
@@ -177,6 +199,16 @@ void inflict_damage(Simulation *sim, EntityID const atk_id, EntityID const def_i
             defender.target = attacker.get_parent();
         else if (sim->ent_alive(atk_id))
             defender.target = atk_id;
+    }
+    // a boss that was hit gives its head a target (for a segmented one: any segment wakes the head)
+    if (defender.has_component(kMob) && defender.get_boss() && defender.boss_provoked) {
+        Entity *seg = &defender;
+        for (uint32_t i = 0; seg != nullptr && i < 256; ++i) {
+            if (!seg->has_component(kSegmented) || !sim->ent_alive(seg->get_seg_head())) break;
+            Entity &head = sim->get_ent(seg->get_seg_head());
+            if (!sim->ent_alive(head.target)) head.target = defender.target;
+            seg = &head;
+        }
     }
     defender.last_damaged_by = attacker.base_entity;
 }

@@ -14,7 +14,7 @@
 // the size, see make_boss in Spawn.cc). Each kind of mob has its own, built from a few parts:
 //   ring    missiles in all directions                 fan      missiles at the target
 //   charge  a run in a straight line at the target     summon   minions that stay with the boss
-//   webs    webs shot at the target / a ring of webs   predict  running to where the target is going
+//   webs    webs thrown to land around the target / a ring of webs   predict  running to where the target is going
 // Below half health a boss is enraged: its timed abilities come 1.6 times as often.
 // This runs after the normal behavior of the mob (Ai.cc), once per tick, for the head of a segmented
 // mob. A few abilities live somewhere else: the Fire Ant's 5% damage back (make_boss + inflict_damage),
@@ -25,10 +25,12 @@ static float const BOSS_MISSILE_DAMAGE = 20;
 // how hard a charge pushes (times the acceleration of a mob that chases): about 2.4x its speed
 static float const CHARGE_ACCELERATION = 2.4f;
 
-static void _missile(Simulation *sim, Entity &boss, float angle, float speed = 40) {
+// `scale`: how many times as big as the petal (the Hornet's: BOSS_HORNET_MISSILE_SIZE_MULTIPLIER)
+static void _missile(Simulation *sim, Entity &boss, float angle, float scale = 1, float damage = BOSS_MISSILE_DAMAGE, float speed = 40, float health = 10) {
     Entity &missile = alloc_petal(sim, PetalID::kMissile, boss);
-    missile.damage = BOSS_MISSILE_DAMAGE;
-    missile.health = missile.max_health = 10;
+    missile.set_radius(missile.get_radius() * scale);
+    missile.damage = damage;
+    missile.health = missile.max_health = health;
     entity_set_despawn_tick(missile, 3 * TPS);
     missile.set_angle(angle);
     // (at the edge of the boss, not inside it)
@@ -38,16 +40,16 @@ static void _missile(Simulation *sim, Entity &boss, float angle, float speed = 4
     missile.acceleration.unit_normal(angle).set_magnitude(speed * PLAYER_ACCELERATION);
 }
 
-static void _ring(Simulation *sim, Entity &boss, uint32_t count) {
+static void _ring(Simulation *sim, Entity &boss, uint32_t count, float scale = 1, float damage = BOSS_MISSILE_DAMAGE, float health = 10) {
     float start = frand() * 2 * M_PI;
     for (uint32_t i = 0; i < count; ++i)
-        _missile(sim, boss, start + i * 2 * M_PI / count);
+        _missile(sim, boss, start + i * 2 * M_PI / count, scale, damage, 40, health);
 }
 
-static void _fan(Simulation *sim, Entity &boss, float aim, uint32_t count, float spread) {
+static void _fan(Simulation *sim, Entity &boss, float aim, uint32_t count, float spread, float scale = 1, float damage = BOSS_MISSILE_DAMAGE, float health = 10) {
     for (uint32_t i = 0; i < count; ++i) {
         float t = count == 1 ? 0.5f : (float) i / (count - 1);
-        _missile(sim, boss, aim - spread / 2 + spread * t);
+        _missile(sim, boss, aim - spread / 2 + spread * t, scale, damage, 40, health);
     }
 }
 
@@ -75,40 +77,84 @@ static uint32_t _count_minions(Simulation *sim, Entity const &boss) {
 }
 
 // The minions are normal mobs of the kind that stay with the boss, go when it goes, pay nothing, and
-// never more than BOSS_MAX_MINIONS at the same time. A minion that is a boss itself (`as_boss`: the
-// rocks of a boulder, the boulders of a mountain) is a boss like any other and pays like one
-static void _summon(Simulation *sim, Entity &boss, MobID::T id, uint32_t count, bool as_boss = false) {
+// never more than BOSS_MAX_MINIONS at the same time
+static void _summon(Simulation *sim, Entity &boss, MobID::T id, uint32_t count) {
     uint32_t alive = _count_minions(sim, boss);
     for (uint32_t i = 0; i < count && alive < BOSS_MAX_MINIONS; ++i, ++alive) {
         Vector spot = Vector::rand(boss.get_radius());
-        Entity &minion = alloc_mob(sim, id, boss.get_x() + spot.x, boss.get_y() + spot.y, boss.get_team(), [as_boss](Entity &mob) {
+        Entity &minion = alloc_mob(sim, id, boss.get_x() + spot.x, boss.get_y() + spot.y, boss.get_team(), [](Entity &mob) {
             BitMath::set(mob.flags, EntityFlags::kHasCulling);
             BitMath::set(mob.flags, EntityFlags::kDieOnParentDeath);
-            if (as_boss) mob.score_reward = MOB_DATA[mob.get_mob_id()].xp;
-            else BitMath::set(mob.flags, EntityFlags::kNoDrops);
-        }, as_boss);
+            BitMath::set(mob.flags, EntityFlags::kNoDrops);
+        });
         minion.set_parent(boss.id);
         minion.target = boss.target;
+        minion.boss_provoked = boss.boss_provoked;
+        minion.boss_aggro = boss.boss_aggro;
     }
 }
 
-// a web shot at the target: it flies and slows down, then stays for a while
-static void _web_shot(Simulation *sim, Entity &boss, float aim) {
-    Entity &web = alloc_web(sim, 45, boss);
-    float out = boss.get_radius() + 50;
+// the webs of the Spider boss are as big as the ones of the players' Web petal
+static float _web_radius() { return PETAL_DATA[PetalID::kWeb].attributes.radius; }
+
+// a web thrown so that it lands on (x, y): it flies and slows down (the friction makes it stop
+// after a distance of speed * (1 - friction) / friction), then stays for a while
+static void _web_throw(Simulation *sim, Entity &boss, float x, float y) {
+    float const friction = 0.12f;
+    float dx = x - boss.get_x(), dy = y - boss.get_y();
+    float aim = atan2f(dy, dx);
+    float out = boss.get_radius() + _web_radius();
+    // (not further than 1000 away, and not behind where it starts)
+    float distance = fclamp(sqrtf(dx * dx + dy * dy) - out, 0, 1000);
+    Entity &web = alloc_web(sim, _web_radius(), boss);
     web.set_x(boss.get_x() + cosf(aim) * out);
     web.set_y(boss.get_y() + sinf(aim) * out);
-    web.friction = 0.12f;
-    web.velocity.unit_normal(aim).set_magnitude(70);
+    web.friction = friction;
+    web.velocity.unit_normal(aim).set_magnitude(distance * friction / (1 - friction));
+}
+
+// webs that land around the target, where it is going to be: it has to get out from among them
+static void _web_volley(Simulation *sim, Entity &boss, Entity const &target, uint32_t count) {
+    float const lead = 10;
+    float cx = target.get_x() + target.velocity.x * lead;
+    float cy = target.get_y() + target.velocity.y * lead;
+    float start = frand() * 2 * M_PI;
+    float spread = 1.6f * _web_radius();
+    for (uint32_t i = 0; i < count; ++i) {
+        float angle = start + i * 2 * M_PI / count;
+        _web_throw(sim, boss, cx + cosf(angle) * spread, cy + sinf(angle) * spread);
+    }
+}
+
+// the Spider boss turns slowly when it is fast (it takes a wide curve), and not at all in a charge
+static void _spider_steer(Entity &boss, bool chasing) {
+    if (!chasing || _charging(boss)) {
+        boss.heading_angle = boss.get_angle();
+        return;
+    }
+    float strength = boss.acceleration.magnitude();
+    if (strength < 0.01f) {
+        boss.heading_angle = boss.get_angle();
+        return;
+    }
+    float wanted = boss.acceleration.angle();
+    float speed = boss.velocity.magnitude();
+    float limit = BOSS_SPIDER_TURN_RATE / (1 + speed / BOSS_SPIDER_TURN_SPEED);
+    float diff = remainderf(wanted - boss.heading_angle, 2 * M_PI);
+    boss.heading_angle += fclamp(diff, -limit, limit);
+    boss.acceleration.unit_normal(boss.heading_angle).set_magnitude(strength);
+    boss.set_angle(boss.heading_angle);
 }
 
 // webs all around, where they land they stay
 static void _web_ring(Simulation *sim, Entity &boss, uint32_t count) {
     float start = frand() * 2 * M_PI;
-    float distance = boss.get_radius() + 170;
+    float radius = _web_radius();
+    // far enough out that the bigger webs sit side by side instead of piling up
+    float distance = std::max(boss.get_radius() + 170, count * radius / (float) M_PI);
     for (uint32_t i = 0; i < count; ++i) {
         float angle = start + i * 2 * M_PI / count;
-        Entity &web = alloc_web(sim, 55, boss);
+        Entity &web = alloc_web(sim, radius, boss);
         web.set_x(boss.get_x() + cosf(angle) * distance);
         web.set_y(boss.get_y() + sinf(angle) * distance);
     }
@@ -263,9 +309,13 @@ void tick_boss_ability(Simulation *sim, Entity &boss) {
             if (target && !_charging(boss) && every(4, 0)) _start_charge(boss, aim, 1.5f);
             break;
         case MobID::kHornet:
-            // a fan of missiles aimed at the target, and a ring
-            if (target && dist < 1600 && every(1.8, 0)) _fan(sim, boss, aim, 5, 0.9f);
-            if (every(7, 60)) _ring(sim, boss, enraged ? 18 : 12);
+            // one huge missile aimed at the target, a ring of huge ones, and now and then a lunge
+            // at the target with its stinger (it keeps its distance otherwise: Ai.cc)
+            if (target && dist < 1600 && every(1.8, 0))
+                _fan(sim, boss, aim, 1, 0, BOSS_HORNET_MISSILE_SIZE_MULTIPLIER, BOSS_HORNET_MISSILE_DAMAGE, BOSS_HORNET_MISSILE_HEALTH);
+            if (every(7, 60))
+                _ring(sim, boss, enraged ? 14 : 10, BOSS_HORNET_MISSILE_SIZE_MULTIPLIER, BOSS_HORNET_MISSILE_DAMAGE, BOSS_HORNET_MISSILE_HEALTH);
+            if (target && !_charging(boss) && dist < 1000 && every(5, 30)) _start_charge(boss, aim, BOSS_HORNET_LUNGE_SECONDS);
             break;
         case MobID::kTank:
             break;
@@ -285,11 +335,23 @@ void tick_boss_ability(Simulation *sim, Entity &boss) {
             if (target && dist < 1600 && every(1.6, 0)) _fan(sim, boss, aim, 3, 0.45f);
             if (target && !_charging(boss) && every(6, 40)) _start_charge(boss, aim, 1.5f);
             break;
-        case MobID::kSpider:
-            if (target && dist < 1600 && every(1.5, 0)) _web_shot(sim, boss, aim);
+        case MobID::kSpider: {
+            // it stops for a moment before the ring of webs (and so stands still while it lays it)
+            uint32_t const ring_period = std::max<uint32_t>(2, (uint32_t) (6 * pace * TPS));
+            uint32_t const until_ring = (50 % ring_period + ring_period - boss.boss_tick % ring_period) % ring_period;
+            bool const winding_up = until_ring <= (uint32_t) (BOSS_SPIDER_PAUSE_SECONDS * TPS);
+            if (winding_up) {
+                boss.boss_charge_ticks = 0;
+                boss.acceleration.set(0, 0);
+                boss.velocity *= 0.6f;
+            } else
+                _spider_steer(boss, target != nullptr);
+            if (target && !winding_up && dist < 1600 && every(2.5, 25))
+                _web_volley(sim, boss, *target, BOSS_SPIDER_WEB_THROW + (enraged ? 2 : 0));
             if (every(6, 50)) _web_ring(sim, boss, enraged ? 14 : 10);
-            if (target && !_charging(boss) && every(7, 90)) _start_charge(boss, aim, 1.5f);
+            if (target && !winding_up && !_charging(boss) && every(7, 90)) _start_charge(boss, aim, 1.5f);
             break;
+        }
         case MobID::kCentipede:
         case MobID::kEvilCentipede:
         case MobID::kDesertCentipede:
@@ -297,12 +359,6 @@ void tick_boss_ability(Simulation *sim, Entity &boss) {
             break;
         case MobID::kSandstorm:
             if (every(10, 100)) _summon(sim, boss, MobID::kSandstorm, 1);
-            break;
-        case MobID::kBoulder:
-            if (every(10, 100)) _summon(sim, boss, MobID::kRock, 1, true);
-            break;
-        case MobID::kMountain:
-            if (every(10, 100)) _summon(sim, boss, MobID::kBoulder, 1, true);
             break;
         case MobID::kCactus:
             _cactus(boss);

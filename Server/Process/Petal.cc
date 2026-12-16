@@ -116,12 +116,12 @@ void tick_petal_behavior(Simulation *sim, Entity &petal) {
     }
     switch (petal.get_petal_id()) {
         case PetalID::kMissile:
+        case PetalID::kLegendaryDandelion:
             if (BitMath::at(player.input, InputFlags::kAttacking)) {
                 petal.acceleration.unit_normal(petal.get_angle()).set_magnitude(4 * PLAYER_ACCELERATION);
                 entity_set_despawn_tick(petal, 3 * TPS);
             }
             break;
-        case PetalID::kLegendaryDandelion:
         case PetalID::kGuidedMissile:
             if (BitMath::at(player.input, InputFlags::kAttacking)) {
                 EntityID target_id = find_nearest_enemy_within_angle(sim, petal, 1000, M_PI / 4);
@@ -138,7 +138,7 @@ void tick_petal_behavior(Simulation *sim, Entity &petal) {
         case PetalID::kHomingMissile:
             if (BitMath::at(player.input, InputFlags::kAttacking)) {
                 petal.acceleration.unit_normal(petal.get_angle()).set_magnitude(3 * PLAYER_ACCELERATION);
-                entity_set_despawn_tick(petal, 3 * TPS);
+                entity_set_despawn_tick(petal, 6 * TPS);
             }
             break;
         case PetalID::kLargeWeb:

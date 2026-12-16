@@ -10,6 +10,8 @@ void tick_curse_behavior(Simulation *);
 void tick_luck_behavior(Simulation *);
 void tick_culling_behavior(Simulation *, Entity &);
 void tick_drop_behavior(Simulation *, Entity &);
+// (after the collisions) the wait before auto-delete takes a Legendary or better drop
+void tick_auto_delete_hold(Simulation *);
 void tick_entity_motion(Simulation *, Entity &);
 void tick_health_behavior(Simulation *, Entity &);
 void tick_petal_behavior(Simulation *, Entity &);

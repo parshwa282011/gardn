@@ -15,7 +15,7 @@ Element *Ui::make_settings_panel() {
         new Ui::StaticText(25, "Settings"),
         new Ui::HContainer({
             new Ui::ToggleButton(30, &Input::keyboard_movement),
-            new Ui::StaticText(16, "Keyboard movement")
+            new Ui::StaticText(16, "Keyboard movement [M]")
         }, 0, 10, {.h_justify = Style::Left }),
         new Ui::HContainer({
             new Ui::ToggleButton(30, &Input::movement_helper),
@@ -31,12 +31,14 @@ Element *Ui::make_settings_panel() {
         }, 0, 10, {.h_justify = Style::Left }),
         new Ui::HContainer({
             new Ui::ToggleButton(30, &Game::auto_delete),
-            new Ui::StaticText(16, "Auto-delete drops")
+            new Ui::StaticText(16, "Auto-delete drops [Z]")
         }, 0, 10, {.h_justify = Style::Left }),
         new Ui::HContainer({
             new Ui::ToggleButton(30, &Game::show_debug),
-            new Ui::StaticText(16, "Debug stats")
+            new Ui::StaticText(16, "Debug stats [;]")
         }, 0, 10, {.h_justify = Style::Left }),
+        new Ui::StaticText(14, "Auto-delete menu [C]", { .h_justify = Style::Left }),
+        new Ui::StaticText(12, "The keys in [ ] work while you play", { .fill = 0xffffe763, .h_justify = Style::Left }),
         new Ui::StaticText(12, "Made by bismuth (trigonal-bacon)"),
         new Ui::StaticText(12, "Forked by Max Nest (mn8441)"),
         new Ui::StaticText(12, "Asset credits: M28 and affiliates")

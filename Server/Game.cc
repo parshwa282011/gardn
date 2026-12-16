@@ -12,6 +12,7 @@
 #include <Shared/Map.hh>
 
 #include <cctype>
+#include <iostream>
 
 static void _update_client(Simulation *sim, Client *client) {
     if (client == nullptr) return;
@@ -106,8 +107,77 @@ void GameInstance::init() {
     }
 }
 
+static std::string _boss_owner(Client const *client) {
+    if (!client->account_uuid.empty()) return client->account_uuid;
+    return "#" + std::to_string(client->serial);
+}
+
+bool GameInstance::player_boss_allowed(Client *client) {
+    std::vector<EntityID> &bosses = player_bosses[_boss_owner(client)];
+    std::erase_if(bosses, [&](EntityID const &id){ return !simulation.ent_alive(id); });
+    return bosses.size() < SANDBOX_PLAYER_BOSS_LIMIT;
+}
+
+void GameInstance::add_player_boss(Client *client, EntityID id) {
+    player_bosses[_boss_owner(client)].push_back(id);
+}
+
+void GameInstance::clear_overflowing_sandbox() {
+    uint32_t mobs = 0;
+    simulation.for_each_allocated([&](Simulation *, Entity &ent) {
+        if (ent.has_component(kMob) && !ent.pending_delete) ++mobs;
+    });
+    if (mobs <= SANDBOX_MOB_OVERFLOW) return;
+    std::cout << "sandbox overflow: " << mobs << " mobs, disconnecting " << clients.size() << " players and clearing\n";
+    // the players first (a copy: disconnecting takes them out of the set)
+    std::vector<Client *> const kicked(clients.begin(), clients.end());
+    for (Client *client : kicked)
+        client->disconnect(CloseReason::kSandboxCleared, "Sandbox cleared: too many mobs");
+    // then everything in it: no drops, no score. Their cameras and flowers go too, so that
+    // nothing of what they had is there to come back to
+    simulation.for_each_allocated([](Simulation *sim, Entity &ent) {
+        if (ent.pending_delete) return;
+        if (!ent.has_component(kMob) && !ent.has_component(kFlower) && !ent.has_component(kCamera) &&
+            !ent.has_component(kPetal) && !ent.has_component(kDrop) && !ent.has_component(kWeb)) return;
+        BitMath::set(ent.flags, EntityFlags::kIsDespawning);
+        BitMath::set(ent.flags, EntityFlags::kNoDrops);
+        ent.despawn_tick = 0;
+        sim->request_delete(ent.id);
+    });
+    player_bosses.clear();
+}
+
+bool GameInstance::has_others(Client const *client) const {
+    for (Client const *other : clients)
+        if (other != client) return true;
+    return false;
+}
+
+void GameInstance::shutdown() {
+    // first everything is marked as going (a flower whose camera is going does not
+    // respawn), then each gets what happens when it goes: no drops, no score
+    simulation.for_each_allocated([](Simulation *, Entity &ent) {
+        BitMath::set(ent.flags, EntityFlags::kIsDespawning);
+        BitMath::set(ent.flags, EntityFlags::kNoDrops);
+        ent.despawn_tick = 0;
+        ent.last_damaged_by = NULL_ENTITY;
+        ent.pending_delete = 1;
+    });
+    simulation.for_each_allocated([](Simulation *sim, Entity &ent) {
+        if (ent.deletion_tick == 0) {
+            ent.deletion_tick = 1;
+            entity_on_death(sim, ent);
+        }
+    });
+    player_bosses.clear();
+}
+
 void GameInstance::tick() {
+    if (clients.empty()) ++empty_ticks;
+    else empty_ticks = 0;
     simulation.tick();
+    if (gamemode == Gamemode::kSandbox)
+        clear_overflowing_sandbox();
     if (gamemode == Gamemode::kSandbox)
         squad_cleanup();
     if (gamemode == Gamemode::kTDM)
@@ -138,6 +208,17 @@ void GameInstance::add_client(Client *client, EntityID camera_id) {
     camera.client = client;
     BitMath::unset(camera.flags, EntityFlags::kZombie);
     BitMath::unset(camera.flags, EntityFlags::kIsDespawning);
+    // a new camera (a new game mode) shows the developer state of the player; a camera that
+    // comes back (a lost connection) has its own: the skin and what the dev tools did to it
+    if (camera_id == NULL_ENTITY) {
+        camera.set_dev(client->dev_skin);
+        if (client->dev_used) BitMath::set(camera.flags, EntityFlags::kDevUsed);
+    } else {
+        client->dev_skin = camera.get_dev();
+        client->dev_skin_chosen = client->dev_account;
+        if (BitMath::at(camera.flags, EntityFlags::kDevUsed)) client->dev_used = 1;
+    }
+    client->sync_dev_state();
 }
 
 void GameInstance::remove_client(Client *client) {

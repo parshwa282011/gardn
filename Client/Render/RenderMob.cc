@@ -30,8 +30,10 @@ void render_mob(Renderer &ctx, Entity const &ent) {
         };
     }
     draw_static_mob(ent.get_mob_id(), ctx, attrs);
-    if (ent.deletion_animation > 0)
+    if (ent.deletion_animation > 0) {
         Game::seen_mobs[ent.get_mob_id()] = 1;
+        if (ent.get_boss()) Game::seen_bosses[ent.get_mob_id()] = 1;
+    }
     /*
     #ifdef DEBUG
     ctx.set_stroke(0x80ff0000);

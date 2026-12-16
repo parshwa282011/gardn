@@ -62,7 +62,12 @@ SINGLE(Camera, fov, Float) \
 SINGLE(Camera, recovery_id, uint64_t) \
 SINGLE(Camera, saving_progress, uint8_t) \
 SINGLE(Camera, squad_code, std::string) \
-SINGLE(Camera, squad_result, uint8_t)
+SINGLE(Camera, squad_result, uint8_t) \
+SINGLE(Camera, dev_account, uint8_t) \
+SINGLE(Camera, dev_drop_mode, uint8_t) \
+SINGLE(Camera, dev_drop_petal, PetalID::T) \
+SINGLE(Camera, dev_drop_count, uint8_t) \
+SINGLE(Camera, dev_result, uint8_t)
 
 #define FIELDS_Relations \
 SINGLE(Relations, team, EntityID) \
@@ -82,6 +87,8 @@ SINGLE(Flower, voice, uint8_t) \
 SINGLE(Flower, stab_timer, uint8_t) \
 SINGLE(Flower, stab_blast, uint8_t) \
 SINGLE(Flower, leaderboard_pos, uint8_t) \
+SINGLE(Flower, auto_delete_ticks, uint8_t) \
+SINGLE(Flower, auto_delete_petal, PetalID::T) \
 MULTIPLE(Flower, loadout_ids, PetalID::T, 2 * MAX_SLOT_COUNT) \
 MULTIPLE(Flower, loadout_reloads, float, MAX_SLOT_COUNT)
 
@@ -120,6 +127,7 @@ SINGLE(Name, nametag_visible, uint8_t)
 #define FIELDS_Chat \
 SINGLE(Chat, text, std::string)
 
+// the mob an observer's dot follows: its id + 1, with TRACKED_BOSS_BIT for a boss (0: no mob)
 #define FIELDS_Dot \
 SINGLE(Dot, tracked_mob, uint8_t)
 
@@ -147,7 +155,11 @@ MULTIPLE(Progress, saved_loadout, PetalID::T, 2 * MAX_SLOT_COUNT)
     SINGLE(settings, uint8_t, =0) \
     SINGLE(zoom, uint8_t, =255) \
     SINGLE(auto_delete_mask, auto_delete_mask_t, ={}) \
+    /* the drop auto-delete waits on (AUTO_DELETE_HOLD_SECONDS), and the one stood on this tick */ \
+    SINGLE(auto_delete_hold, EntityID, =NULL_ENTITY) \
+    SINGLE(auto_delete_touch, EntityID, =NULL_ENTITY) \
     SINGLE(tracked_mob_mask, tracked_mob_mask_t, ={}) \
+    SINGLE(tracked_boss_mask, tracked_mob_mask_t, ={}) \
     SINGLE(tracked_target, EntityID, =NULL_ENTITY) \
     SINGLE(tracker_dots, std::vector<EntityID>, ={}) \
     \
@@ -173,6 +185,10 @@ MULTIPLE(Progress, saved_loadout, PetalID::T, 2 * MAX_SLOT_COUNT)
     SINGLE(boss_reload_ticks, game_tick_t, =0) \
     SINGLE(boss_life_health, float, =0) \
     SINGLE(boss_base_radius, float, =0) \
+    SINGLE(boss_provoked, uint8_t, =0) \
+    /* the players that hit this boss: the only ones it goes after (empty: no one in particular) */ \
+    SINGLE(boss_aggro, std::vector<EntityID>, ={}) \
+    SINGLE(boss_natural, uint8_t, =0) \
     SINGLE(boss_history, BossHistory, ={}) \
     \
     SINGLE(poison_inflicted, float, =0) \

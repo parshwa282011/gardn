@@ -22,6 +22,11 @@ public:
     // what the clovers of the players in each zone add up to (0 to MAX_ZONE_LUCK)
     SERVER_ONLY(std::array<float, MAP_DATA.size()> zone_drop_luck;)
     SERVER_ONLY(SpatialHash spatial_hash;)
+    // the ticks since the world began, and when the last natural boss was killed (the clock of
+    // the natural bosses: BOSS_KILL_COOLDOWN_SECONDS, BOSS_BOOST_AFTER_SECONDS in StaticDefinitions.hh)
+    SERVER_ONLY(uint64_t world_ticks = 0;)
+    SERVER_ONLY(uint64_t last_boss_kill_tick = 0;)
+    SERVER_ONLY(uint8_t boss_ever_killed = 0;)
     Arena arena_info;
     Simulation();
     void reset();
@@ -36,6 +41,8 @@ public:
     void on_tick();
     void post_tick();
 
+    // every entity there is right now, the ones made since the start of the tick included
+    void for_each_allocated(std::function<void (Simulation *, Entity &)>);
     //will only consider active entities from the start of the tick() call
     void for_each_entity(std::function<void (Simulation *, Entity &)>);
     template <uint8_t>

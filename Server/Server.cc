@@ -8,17 +8,14 @@
 #include <Shared/Binary.hh>
 
 #include <chrono>
+#include <new>
 #include <iostream>
 
 static bool was_draining = false;
 
 namespace Server {
     uint8_t OUTGOING_PACKET[MAX_PACKET_LEN] = {0};
-    std::array<GameInstance, Gamemode::kNumGamemodes> games = {
-        GameInstance(Gamemode::kFFA),
-        GameInstance(Gamemode::kTDM),
-        GameInstance(Gamemode::kSandbox)
-    };
+    Games games;
     std::array<uint32_t, PetalID::kNumPetals> petal_count_tracker = {0};
     volatile sig_atomic_t is_draining = false;
     bool is_stopping = false;
@@ -27,10 +24,58 @@ namespace Server {
 
 using namespace Server;
 
+GameInstance *Server::Games::find(uint8_t mode) {
+    if (mode == Gamemode::kFFA) return ffa;
+    return extra != nullptr && extra->mode() == mode ? extra : nullptr;
+}
+
+uint8_t Server::Games::extra_mode() const {
+    return extra != nullptr ? extra->mode() : (uint8_t) Gamemode::kNumGamemodes;
+}
+
+bool Server::Games::can_open(uint8_t mode, Client const *asking) const {
+    if (mode == Gamemode::kFFA || extra == nullptr || extra->mode() == mode) return true;
+    return !extra->has_others(asking);
+}
+
+alignas(GameInstance) static unsigned char ffa_place[sizeof(GameInstance)];
+alignas(GameInstance) static unsigned char extra_place[sizeof(GameInstance)];
+
+GameInstance &Server::Games::open(uint8_t mode) {
+    if (mode == Gamemode::kFFA) {
+        if (ffa == nullptr) {
+            ffa = new (ffa_place) GameInstance(mode);
+            ffa->init();
+        }
+        return *ffa;
+    }
+    if (extra != nullptr && extra->mode() != mode) {
+        // empty (can_open): it makes room
+        extra->shutdown();
+        extra->~GameInstance();
+        extra = nullptr;
+    }
+    if (extra == nullptr) {
+        extra = new (extra_place) GameInstance(mode);
+        extra->init();
+        std::cout << "world " << +mode << " opened\n";
+    }
+    return *extra;
+}
+
+void Server::Games::close_idle() {
+    if (extra == nullptr || Server::is_draining || extra->idle_ticks() < 30 * TPS) return;
+    std::cout << "world " << +extra->mode() << " closed: nobody on it\n";
+    extra->shutdown();
+    extra->~GameInstance();
+    extra = nullptr;
+}
+
 void Server::tick() {
     using namespace std::chrono_literals;
     auto start = std::chrono::steady_clock::now();
-    for (GameInstance &game : Server::games) game.tick();
+    Server::games.for_each([](GameInstance &game){ game.tick(); });
+    Server::games.close_idle();
     auto end = std::chrono::steady_clock::now();
     std::chrono::duration<double, std::milli> tick_time = end - start;
     if (tick_time > 1000ms / TPS) std::cout << "tick took " << tick_time << '\n';
@@ -68,7 +113,7 @@ void Server::tick() {
     if (!Server::is_stopping && ++backup_ticks >= 30 * TPS) {
         backup_ticks = 0;
         std::vector<BackupPlayer> list;
-        for (GameInstance &game : Server::games) game.collect_backup(list);
+        Server::games.for_each([&](GameInstance &game){ game.collect_backup(list); });
         if (!list.empty() || backup_had_players) {
             Master::backup(list);
             backup_had_players = !list.empty();

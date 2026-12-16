@@ -41,7 +41,7 @@ static void _auto_delete_drop(Simulation *sim, Entity &player, Entity &drop) {
     //peaceful transfer, no petal tracking needed
 }
 
-void pickup_drop(Simulation *sim, Entity &player, Entity &drop) {
+void pickup_drop(Simulation *sim, Entity &player, Entity &drop, bool touching) {
     if (!sim->ent_alive(player.get_parent())) return;
     if (drop.immunity_ticks > 0) return;
 
@@ -64,8 +64,41 @@ void pickup_drop(Simulation *sim, Entity &player, Entity &drop) {
     PetalID::T drop_id = drop.get_drop_id();
     bool picked = drop_id > PetalID::kBasic && drop_id < PetalID::kNumPetals &&
         BitMath::at(player.auto_delete_mask[drop_id / 8], drop_id % 8);
-    if (picked || rarity < power || (rarity == power && score_to_level(player.get_score()) == MAX_LEVEL))
+    if (!(picked || rarity < power || (rarity == power && score_to_level(player.get_score()) == MAX_LEVEL)))
+        return;
+    if (rarity < RarityID::kLegendary) {
         _auto_delete_drop(sim, player, drop);
+        return;
+    }
+    // a Legendary or better one only after the flower stayed on it (tick_auto_delete_hold);
+    // of several under it, the one already waited on goes first
+    if (!touching) return;
+    if (!sim->ent_alive(player.auto_delete_touch) || drop.id == player.auto_delete_hold)
+        player.auto_delete_touch = drop.id;
+}
+
+void tick_auto_delete_hold(Simulation *sim) {
+    sim->for_each<kFlower>([](Simulation *sim, Entity &player) {
+        EntityID const touched = player.auto_delete_touch;
+        player.auto_delete_touch = NULL_ENTITY;
+        if (!sim->ent_alive(touched)) {
+            // off it: the next time it starts from the beginning
+            player.auto_delete_hold = NULL_ENTITY;
+            player.set_auto_delete_ticks(0);
+            return;
+        }
+        Entity &drop = sim->get_ent(touched);
+        if (!(touched == player.auto_delete_hold)) {
+            player.auto_delete_hold = touched;
+            player.set_auto_delete_ticks(0);
+            player.set_auto_delete_petal(drop.get_drop_id());
+        }
+        player.set_auto_delete_ticks(player.get_auto_delete_ticks() + 1);
+        if (player.get_auto_delete_ticks() < AUTO_DELETE_HOLD_SECONDS * TPS) return;
+        _auto_delete_drop(sim, player, drop);
+        player.auto_delete_hold = NULL_ENTITY;
+        player.set_auto_delete_ticks(0);
+    });
 }
 
 #define NO(component) (!ent1.has_component(component) && !ent2.has_component(component))
@@ -144,9 +177,9 @@ void on_collide(Simulation *sim, Entity &ent1, Entity &ent2) {
     }
 
     if (ent1.has_component(kDrop) && ent2.has_component(kFlower)) 
-        pickup_drop(sim, ent2, ent1);
+        pickup_drop(sim, ent2, ent1, true);
     if (ent2.has_component(kDrop) && ent1.has_component(kFlower))
-        pickup_drop(sim, ent1, ent2);
+        pickup_drop(sim, ent1, ent2, true);
 
     if (ent1.has_component(kWeb) && !ent2.has_component(kPetal) && !ent2.has_component(kDrop))
         ent2.speed_ratio = std::min(ent2.speed_ratio, 0.5f);

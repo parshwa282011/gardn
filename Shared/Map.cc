@@ -96,9 +96,12 @@ void Map::spawn_random_mob(Simulation *sim, float x, float y) {
     for (SpawnChance const &s : spawns) {
         sum -= s.chance;
         if (sum <= 0) {
-            // now and then it is a boss (not in the sandbox, and not more than MAX_BOSSES in the world)
-            bool boss = sim->arena_info.gamemode != Gamemode::kSandbox && frand() < BOSS_SPAWN_CHANCE &&
-                mob_is_natural_boss(s.id) && count_bosses(sim) < MAX_BOSSES;
+            // now and then it is a boss: in the real modes only a Rock, Hornet or Spider, only
+            // in the PvE zone, one at a time; in the sandbox anything (see BOSS_NATURAL_SPAWN_CHANCE)
+            bool const sandbox = sim->arena_info.gamemode == Gamemode::kSandbox;
+            bool boss = false;
+            if (sandbox) boss = frand() < BOSS_SPAWN_CHANCE;
+            else if (zone.bosses && mob_is_natural_boss(s.id)) boss = frand() < natural_boss_chance(sim);
             Entity &ent = alloc_mob(sim, s.id, x, y, NULL_ENTITY, [&](Entity &mob){
                 mob.zone = zone_id;
                 mob.immunity_ticks = TPS;
@@ -107,6 +110,8 @@ void Map::spawn_random_mob(Simulation *sim, float x, float y) {
                 sim->zone_mob_counts[zone_id]++;
                 mob.score_reward = MOB_DATA[mob.get_mob_id()].xp;
             }, boss);
+            // everybody in the world is told which boss came, not where
+            if (boss && !sandbox) announce_natural_boss(sim, ent);
             return;
         }
     }

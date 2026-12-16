@@ -90,9 +90,12 @@ public:
     }) {}
 
     virtual void on_render(Renderer &ctx) override {
-        std::vector<MobID::T> ids;
+        // (a boss is picked on its own: the second of the pair)
+        std::vector<std::pair<MobID::T, bool>> ids;
         for (MobID::T id = 0; id < MobID::kNumMobs; ++id)
-            if (Game::tracked_mobs[id]) ids.push_back(id);
+            if (Game::tracked_mobs[id]) ids.push_back({id, false});
+        for (MobID::T id = 0; id < MobID::kNumMobs; ++id)
+            if (Game::tracked_bosses[id]) ids.push_back({id, true});
         float const col_w = 190;
         float const row_h = 24;
         float const pad = 12;
@@ -127,17 +130,18 @@ public:
             RenderContext context(&ctx);
             float left = -box_w / 2 + pad + (i / per_col) * col_w;
             ctx.translate(left, pad + head_h + (i % per_col) * row_h + row_h / 2);
-            ctx.set_fill(mob_track_color(ids[i]));
-            ctx.set_stroke(0xff222222);
-            ctx.set_line_width(2.5);
+            auto [id, boss] = ids[i];
+            ctx.set_fill(mob_track_color(id));
+            ctx.set_stroke(boss ? 0xffff3333 : 0xff222222);
+            ctx.set_line_width(boss ? 3.5 : 2.5);
             ctx.begin_path();
             ctx.arc(8, 0, 8);
             ctx.fill();
             ctx.stroke();
-            char const *name = MOB_DATA[ids[i]].name;
-            float text_w = Renderer::get_ascii_text_size(name) * 14;
+            std::string const name = boss ? boss_name(id) : std::string{MOB_DATA[id].name};
+            float text_w = Renderer::get_ascii_text_size(name.c_str()) * 14;
             ctx.translate(8 * 2 + 8 + text_w / 2, 0);
-            ctx.draw_text(name, { .size = 14 });
+            ctx.draw_text(name.c_str(), { .size = 14 });
         }
     }
 };

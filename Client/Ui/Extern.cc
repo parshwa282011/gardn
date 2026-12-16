@@ -13,6 +13,8 @@ namespace Ui {
     double dt = 0;
     double window_width = 1920;
     double window_height = 1080;
+    double safe_x = 0;
+    double safe_y = 0;
     double scale = 1;
     double lerp_amount = 0.05;
     Element *focused = nullptr;

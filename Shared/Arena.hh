@@ -18,7 +18,9 @@ CLIENT_ONLY(typedef LerpFloat Float;)
     SINGLE(gamemode, uint8_t) \
     MULTIPLE(scores, float, LEADERBOARD_SIZE) \
     MULTIPLE(names, std::string, LEADERBOARD_SIZE) \
-    MULTIPLE(colors, uint8_t, LEADERBOARD_SIZE)
+    MULTIPLE(colors, uint8_t, LEADERBOARD_SIZE) \
+    SINGLE(boss_alert_mob, uint8_t) \
+    SINGLE(boss_alert_count, uint32_t)
 
 class Arena {
     enum Fields {

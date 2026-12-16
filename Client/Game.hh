@@ -37,6 +37,8 @@ namespace Game {
     void render_icon_sheet();
     extern std::array<uint8_t, PetalID::kNumPetals> seen_petals;
     extern std::array<uint8_t, MobID::kNumMobs> seen_mobs;
+    // the mobs whose boss version the player saw die: the gallery then reveals the boss card
+    extern std::array<uint8_t, MobID::kNumMobs> seen_bosses;
     
     extern double timestamp;
     extern double scale;
@@ -60,20 +62,28 @@ namespace Game {
     extern std::array<uint8_t, PetalID::kNumPetals> auto_delete_petals;
     // the gallery button: clicking a petal there marks / unmarks it
     extern uint8_t auto_delete_select;
+    // the auto-delete menu in the game (the C key)
+    extern uint8_t show_auto_delete_menu;
     // auto attack / auto defend (K and L): held as if the button was down while the
     // player is pressing neither. With both on the flower attacks and defends at once
     extern uint8_t hold_attack;
     extern uint8_t hold_defense;
     // the mobs picked in the mob gallery: an observer shows them on the minimap
     extern std::array<uint8_t, MobID::kNumMobs> tracked_mobs;
+    // the bosses the observer shows (picked on the boss cards of the gallery)
+    extern std::array<uint8_t, MobID::kNumMobs> tracked_bosses;
+    // the last natural boss the server told about (arena_info.boss_alert_count), shown as a banner
+    extern uint32_t boss_alert_seen;
+    extern std::string boss_alert;
+    extern double boss_alert_until;
     // the gallery button: clicking a mob there picks / unpicks it
     extern uint8_t track_select;
     // scroll zoom of the antennae / observer: 0 the normal view, 1 the full view of the petal
     extern float zoom;
     extern uint8_t gamemode;
-    // the developer menu of the sandbox (the \ key)
+    // the developer menu (the \ key: the sandbox, and every mode for a developer account)
     extern uint8_t show_dev_menu;
-    extern uint8_t dev_tab; // 0 petals, 1 mobs, 2 squads
+    extern uint8_t dev_tab; // 0 petals, 1 mobs, 2 squads, 3 drops, 4 restore
     // the Boss switch of the mobs tab: the mobs the menu spawns are bosses
     extern uint8_t dev_boss_spawn;
     extern std::string dev_level_text;
@@ -81,6 +91,16 @@ namespace Game {
     extern std::string dev_search_text;
     // the squad code typed in the squads tab of the dev menu
     extern std::string dev_squad_text;
+    // the Restore tab: the account, the petal ids (a list) and the level (empty: from the petals)
+    extern std::string dev_restore_uuid;
+    extern std::string dev_restore_ids;
+    extern std::string dev_restore_level;
+    // developer account (accounts.is_dev), as the server says it: the dev menu exists for it in
+    // every game mode. dev_tools_open: the playground tools work now (the sandbox, or a developer
+    // with the dev skin on). false until the camera is there
+    bool dev_account();
+    bool dev_skin_on();
+    bool dev_tools_open();
     // proximity voice chat: what the player asked for (VoiceState: off, mic open, talking)
     extern uint8_t voice_wanted;
 
@@ -123,6 +143,10 @@ namespace Game {
     void send_dev_squad_create();
     void send_dev_squad_join(std::string const &);
     void send_dev_squad_leave();
+    void send_dev_toggle_skin();
+    // what the flower drops when it dies: DevDrop mode, the petal to drop, how many (1 - 3)
+    void send_dev_drops(uint8_t mode, uint8_t petal, uint8_t count);
+    void send_dev_restore(std::string const &uuid, std::string const &petal_ids, uint8_t level);
     void send_voice_state(uint8_t);
     void send_voice_signal(uint32_t, std::string const &);
     void on_message(uint8_t *, uint32_t);

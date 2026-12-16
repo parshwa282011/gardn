@@ -9,7 +9,9 @@
 
 enum Clientbound {
     kClientUpdate,
-    kVoiceRelay
+    kVoiceRelay,
+    // TDM / sandbox cannot be opened: u8 the mode asked for, u8 the one that is on
+    kWorldBusy
 };
 
 enum Serverbound {
@@ -28,8 +30,10 @@ enum Serverbound {
     kVoiceSignal
 };
 
-// subcommands of Serverbound::kDevCommand: the developer menu, only accepted from
-// players in the sandbox
+// subcommands of Serverbound::kDevCommand: the developer menu. The playground tools are for
+// everybody in the sandbox and, in every mode, for a developer (accounts.is_dev on the master)
+// who has the dev skin on. The skin switch is for developers only, and so are the drops and
+// the restore
 namespace DevCommandID {
     enum : uint8_t {
         kSetLevel,        // uint8: the level (1 - MAX_LEVEL), the score follows
@@ -41,7 +45,10 @@ namespace DevCommandID {
         kReloadPetals,    // no argument: every petal of the loadout is ready at once
         kSquadCreate,     // no argument: a new squad, the player is in it
         kSquadJoin,       // string: the code of the squad
-        kSquadLeave       // no argument: back to the normal group (FFA)
+        kSquadLeave,      // no argument: back to the normal group (FFA)
+        kToggleSkin,      // no argument: the dev skin on / off (developers only)
+        kSetDrops,        // uint8 mode (DevDrop), uint8 petal id, uint8 count 1 - 3
+        kRestore          // string account uuid, string petal ids, uint8 level (0: from the petals)
     };
 }
 
@@ -51,7 +58,8 @@ enum CloseReason {
     kOutdated = 4003,
     kRecovered = 4004,
     kExpired = 4005,      // PL-P older than a week: log in again
-    kUnauthorized = 4006  // uuid / PL-P not accepted by the master
+    kUnauthorized = 4006, // uuid / PL-P not accepted by the master
+    kSandboxCleared = 4007 // the sandbox had too many mobs: everybody out, everything cleared
 };
 
 class Writer {

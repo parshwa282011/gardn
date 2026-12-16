@@ -36,6 +36,8 @@ namespace Ui {
     class GalleryPetal final : public Element {
     public:
         PetalID::T id;
+        // a click marks it for auto-delete (in the gallery only while its switch is on)
+        bool always_select = false;
         GalleryPetal(PetalID::T, float);
 
         virtual void on_render(Renderer &) override;
@@ -52,7 +54,9 @@ namespace Ui {
     class GalleryMob final : public Element {
     public:
         MobID::T id;
-        GalleryMob(MobID::T, float);
+        // the icon on a boss card: a click picks the boss for the observer, not the mob
+        bool boss;
+        GalleryMob(MobID::T, float, bool boss = false);
 
         virtual void on_render(Renderer &) override;
         virtual void on_event(uint8_t) override;

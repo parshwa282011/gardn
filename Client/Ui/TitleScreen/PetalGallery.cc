@@ -6,10 +6,13 @@
 #include <Client/Ui/StaticText.hh>
 
 #include <Client/Game.hh>
+#include <Client/Input.hh>
+#include <Client/Ui/Extern.hh>
 #include <Client/StaticData.hh>
 #include <Client/Assets/Assets.hh>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 using namespace Ui;
@@ -45,7 +48,7 @@ void GalleryPetal::on_render(Renderer &ctx) {
 
 void GalleryPetal::on_event(uint8_t event) {
     // the Basic petal is the one everybody starts with: it cannot be marked
-    if (event == kClick && Game::auto_delete_select && id > PetalID::kBasic && Game::seen_petals[id])
+    if (event == kClick && (always_select || Game::auto_delete_select) && id > PetalID::kBasic && Game::seen_petals[id])
         Game::auto_delete_petals[id] ^= 1;
     if (event != kFocusLost && id != PetalID::kNone && Game::seen_petals[id]) {
         rendering_tooltip = 1;
@@ -75,7 +78,7 @@ void PetalsCollectedIndicator::on_render(Renderer &ctx) {
     ctx.fill();
 }
 
-static Element *make_scroll() {
+static Element *make_scroll(bool always_select, float height) {
     Element *elt = new Ui::VContainer({}, 10, 10, {});
 
     PetalID::T id_list[PetalID::kNumPetals];
@@ -91,12 +94,14 @@ static Element *make_scroll() {
     for (PetalID::T i = PetalID::kBasic; i < PetalID::kNumPetals;) {
         Element *row = new Ui::HContainer({}, 0, 10, { .v_justify = Style::Top });
         for (uint8_t j = 0; j < 4 && i < PetalID::kNumPetals; ++j, ++i) {
-            row->add_child(new GalleryPetal(id_list[i], 60));
+            GalleryPetal *petal = new GalleryPetal(id_list[i], 60);
+            petal->always_select = always_select;
+            row->add_child(petal);
         }
         row->refactor();
         elt->add_child(row);
     }
-    return new Ui::ScrollContainer(elt, 300);
+    return new Ui::ScrollContainer(elt, height);
 }
 
 Element *Ui::make_petal_gallery() {
@@ -106,7 +111,7 @@ Element *Ui::make_petal_gallery() {
             new Ui::ToggleButton(24, &Game::auto_delete_select),
             new Ui::StaticText(14, "Pick petals for auto-delete (click them)")
         }, 0, 10, { .h_justify = Style::Left }),
-        make_scroll()
+        make_scroll(false, 300)
     }, 15, 10, { 
         .fill = 0xff5a9fdb,
         .line_width = 7,
@@ -123,3 +128,36 @@ Element *Ui::make_petal_gallery() {
     Ui::Panel::petal_gallery = elt;
     return elt;
 }
+
+static Element *auto_delete_menu = nullptr;
+
+Element *Ui::make_auto_delete_menu() {
+    Element *elt = new Ui::VContainer({
+        new Ui::StaticText(22, "Auto-delete"),
+        new Ui::HContainer({
+            new Ui::ToggleButton(24, &Game::auto_delete),
+            new Ui::StaticText(14, "Auto-delete drops [Z]")
+        }, 0, 10, { .h_justify = Style::Left }),
+        new Ui::StaticText(12, "Click a petal to mark or unmark it"),
+        new Ui::StaticText(12, "Legendary and better: stand on it for 5s"),
+        make_scroll(true, 260),
+        new Ui::StaticText(11, "C or ESC closes")
+    }, 12, 8, {
+        .fill = 0xff5a9fdb,
+        .line_width = 6,
+        .round_radius = 5,
+        .animate = [](Element *elt, Renderer &ctx){ ctx.scale((float) elt->animation); },
+        .should_render = [](){ return Game::show_auto_delete_menu && Game::alive(); }
+    });
+    // (left of the middle: the flower stays in sight, and the dev menu is further left)
+    elt->x = -400;
+    auto_delete_menu = elt;
+    return elt;
+}
+
+bool Ui::auto_delete_menu_contains_mouse() {
+    if (auto_delete_menu == nullptr || !auto_delete_menu->visible) return false;
+    return std::abs(Input::mouse_x - auto_delete_menu->screen_x) < auto_delete_menu->width * Ui::scale / 2
+        && std::abs(Input::mouse_y - auto_delete_menu->screen_y) < auto_delete_menu->height * Ui::scale / 2;
+}
+

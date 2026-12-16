@@ -67,7 +67,8 @@ void Server::init() {
         std::cout << "exiting...\n";
     });
 
-    for (GameInstance &game : Server::games) game.init();
+    // TDM and the sandbox are made when somebody goes there (Server::Games)
+    Server::games.open(Gamemode::kFFA);
     Server::run();
 }
 
@@ -100,10 +101,6 @@ void Master::add_kill(std::string const &) {}
 void Master::add_death_score(std::string const &, uint32_t) {}
 void Master::flush() {}
 void Master::backup(std::vector<BackupPlayer> const &) {}
-bool Master::summon_password_ok(std::string const &given) {
-    char const *want = std::getenv("SUMMON_PASSWORD");
-    return want != nullptr && want[0] != 0 && given == want;
-}
 
 void Client::send_packet(uint8_t const *packet, size_t size) {
     if (ws == nullptr) return;

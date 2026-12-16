@@ -42,6 +42,34 @@ static void _alloc_drops(Simulation *sim, std::vector<PetalID::T> &success_drops
     }
 }
 
+// the promise of a boss' loot table (BossData::guaranteed_rarity): when the rolls gave nothing
+// that good, one petal that is, picked by the chances of the table
+static void _add_guaranteed_drop(MobID::T mob_id, std::vector<PetalID::T> &success_drops) {
+    BossData const &data = BOSS_DATA[mob_id];
+    if (data.guaranteed_rarity >= RarityID::kNumRarities) return;
+    for (PetalID::T id : success_drops)
+        if (PETAL_DATA[id].rarity >= data.guaranteed_rarity) return;
+    // (never a unique one: there may be no more of it to give)
+    auto weight = [&](uint32_t i) {
+        uint8_t const rarity = PETAL_DATA[data.drops[i].id].rarity;
+        if (rarity < data.guaranteed_rarity || rarity == RarityID::kUnique) return 0.0f;
+        return boss_drop_chance(mob_id, i);
+    };
+    float total = 0;
+    for (uint32_t i = 0; i < data.drops.size(); ++i) total += weight(i);
+    if (total <= 0) return;
+    float pick = frand() * total;
+    PetalID::T chosen = PetalID::kNone;
+    for (uint32_t i = 0; i < data.drops.size(); ++i) {
+        float const w = weight(i);
+        if (w <= 0) continue;
+        chosen = data.drops[i].id;
+        pick -= w;
+        if (pick <= 0) break;
+    }
+    success_drops.push_back(chosen);
+}
+
 static void _add_score(Simulation *sim, EntityID const killer_id, Entity const &target) {
     if (!sim->ent_exists(killer_id)) return;
     Entity &killer = sim->get_ent(killer_id);
@@ -57,22 +85,31 @@ static void _add_kill(Simulation *sim, EntityID const killer_id, Entity const &t
     Entity const &killer = sim->get_ent(killer_id);
     if (!killer.has_component(kFlower) || !sim->ent_exists(killer.get_parent())) return;
     Entity const &camera = sim->get_ent(killer.get_parent());
-    if (camera.client == nullptr || camera.client->account_uuid.empty()) return;
+    if (camera.client == nullptr || camera.client->account_uuid.empty() || camera.client->dev_used) return;
     Master::add_kill(camera.client->account_uuid);
+}
+
+// a developer's flower with its drops turned off in the dev menu: its death gives nothing to anybody
+// (no petals, no score for the killer, no kill for the leaderboards) and counts for nothing of its own
+static bool dev_drops_off(Simulation *sim, Entity const &ent) {
+    if (!ent.has_component(kFlower) || ent.has_component(kMob) || !sim->ent_alive(ent.get_parent())) return false;
+    Entity const &owner = sim->get_ent(ent.get_parent());
+    return owner.client != nullptr && owner.client->dev_active() && owner.client->dev_drop_mode == DevDrop::kNone;
 }
 
 void entity_on_death(Simulation *sim, Entity const &ent) {
     //don't do on_death for any despawned entity
     uint8_t natural_despawn = BitMath::at(ent.flags, EntityFlags::kIsDespawning) && ent.despawn_tick == 0;
-    if (ent.score_reward > 0 && !natural_despawn) {
+    bool const no_transfer = dev_drops_off(sim, ent);
+    if (ent.score_reward > 0 && !natural_despawn && !no_transfer) {
         _add_score(sim, ent.last_damaged_by, ent);
         if (ent.has_component(kFlower)) _add_kill(sim, ent.last_damaged_by, ent);
     }
     if (ent.has_component(kFlower) && sim->ent_alive(ent.get_parent())) {
         Entity &camera = sim->get_ent(ent.get_parent());
         // the score the flower dies with counts for the "Highest score" leaderboard, saved or not
-        if (sim->arena_info.gamemode != Gamemode::kSandbox && camera.client != nullptr &&
-            !camera.client->account_uuid.empty() && ent.get_score() > 0)
+        if (sim->arena_info.gamemode != Gamemode::kSandbox && camera.client != nullptr && !no_transfer &&
+            !camera.client->account_uuid.empty() && !camera.client->dev_used && ent.get_score() > 0)
             Master::add_death_score(camera.client->account_uuid, ent.get_score());
         if (sim->ent_exists(ent.last_damaged_by)) {
             Entity const &killer = sim->get_ent(ent.last_damaged_by);
@@ -84,39 +121,41 @@ void entity_on_death(Simulation *sim, Entity const &ent) {
     if (ent.has_component(kMob)) {
         if (BitMath::at(ent.flags, EntityFlags::kSpawnedFromZone))
             Map::remove_mob(sim, ent.zone);
+        // a natural boss killed: none come for a while (natural_boss_chance)
+        if (ent.get_boss() && ent.boss_natural && !natural_despawn && !ent.has_component(kSegmented)) {
+            sim->last_boss_kill_tick = sim->world_ticks;
+            sim->boss_ever_killed = 1;
+        }
         if (!natural_despawn && !(BitMath::at(ent.flags, EntityFlags::kNoDrops))) {
-            struct MobData const &mob_data = MOB_DATA[ent.get_mob_id()];
+            MobID::T const mob_id = ent.get_mob_id();
+            struct MobData const &mob_data = MOB_DATA[mob_id];
             std::vector<PetalID::T> success_drops = {};
-            StaticArray<float, MAX_DROPS_PER_MOB> const &drop_chances = MOB_DROP_CHANCES[ent.get_mob_id()];
             // the drop luck of the biome it dies in
             float drop_mult = Map::drop_multiplier(Map::drop_luck_at(sim, ent.get_x(), ent.get_y()));
-            // a boss: every chance is BOSS_DROP_CHANCE_MULTIPLIER times as big (the drops are the ones of
-            // the mob it is), and one drop of Legendary or better is certain: one of the mob's own, or
-            // if it has none, any Legendary or Mythic petal
-            bool const boss = ent.get_boss();
-            if (boss) drop_mult *= BOSS_DROP_CHANCE_MULTIPLIER;
-            for (uint32_t i = 0; i < mob_data.drops.size(); ++i) 
-                if (frand() < fclamp(drop_chances[i] * drop_mult, 0, 1)) success_drops.push_back(mob_data.drops[i]);
-            if (boss) {
-                bool has_legendary = false;
-                for (PetalID::T id : success_drops)
-                    if (PETAL_DATA[id].rarity >= RarityID::kLegendary) has_legendary = true;
-                if (!has_legendary) {
-                    std::vector<PetalID::T> own, any;
-                    for (uint32_t i = 0; i < mob_data.drops.size(); ++i)
-                        if (PETAL_DATA[mob_data.drops[i]].rarity >= RarityID::kLegendary) own.push_back(mob_data.drops[i]);
-                    for (PetalID::T id = PetalID::kBasic; id < PetalID::kNumPetals; ++id)
-                        if (PETAL_DATA[id].rarity == RarityID::kLegendary || PETAL_DATA[id].rarity == RarityID::kMythic) any.push_back(id);
-                    std::vector<PetalID::T> const &pool = own.empty() ? any : own;
-                    if (!pool.empty()) success_drops.push_back(pool[(uint32_t) (frand() * pool.size()) % pool.size()]);
-                }
+            if (ent.get_boss()) {
+                // a boss drops from its own loot table (BOSS_DATA). Its chances are per boss, so a
+                // segmented one splits them over its segments
+                BossData const &boss_data = BOSS_DATA[mob_id];
+                float mult = drop_mult / std::max<uint32_t>(1, mob_data.attributes.segments);
+                for (uint32_t i = 0; i < boss_data.drops.size(); ++i)
+                    if (frand() < fclamp(boss_drop_chance(mob_id, i) * mult, 0, 1)) success_drops.push_back(boss_data.drops[i].id);
+                _add_guaranteed_drop(mob_id, success_drops);
+            } else if (mob_data.fixed_drops.size() > 0) {
+                for (struct FixedDrop const &drop : mob_data.fixed_drops)
+                    if (frand() < fclamp(drop.chance * drop_mult, 0, 1))
+                        for (uint32_t k = 0; k < drop.count; ++k) success_drops.push_back(drop.id);
+            } else {
+                StaticArray<float, MAX_DROPS_PER_MOB> const &drop_chances = MOB_DROP_CHANCES[mob_id];
+                for (uint32_t i = 0; i < mob_data.drops.size(); ++i)
+                    if (frand() < fclamp(drop_chances[i] * drop_mult, 0, 1)) success_drops.push_back(mob_data.drops[i]);
             }
             _alloc_drops(sim, success_drops, ent.get_x(), ent.get_y());
         }
         // a hole always lets a Digger out when it is a boss, and then it is a boss digger (at war with everybody)
-        if (MOB_DATA[ent.get_mob_id()].attributes.hole &&
+        // (not when it is only cleared away)
+        if (MOB_DATA[ent.get_mob_id()].attributes.hole && !natural_despawn &&
             ((BitMath::at(ent.flags, EntityFlags::kSpawnedFromZone) && frand() < DIGGER_SPAWN_CHANCE) ||
-             (ent.get_boss() && !natural_despawn))) { 
+             ent.get_boss())) { 
             EntityID team = NULL_ENTITY;
             uint8_t dev = 0;
             if (sim->ent_exists(ent.last_damaged_by)) {
@@ -124,14 +163,21 @@ void entity_on_death(Simulation *sim, Entity const &ent) {
                 dev = sim->get_ent(ent.last_damaged_by).get_dev();
             }
             if (ent.get_boss()) team = NULL_ENTITY;
-            alloc_mob(sim, MobID::kDigger, ent.get_x(), ent.get_y(), team, nullptr, ent.get_boss() != 0).set_dev(dev);
+            Entity &digger = alloc_mob(sim, MobID::kDigger, ent.get_x(), ent.get_y(), team, nullptr, ent.get_boss() != 0);
+            digger.set_dev(dev);
+            // (the boss digger of a broken boss hole comes out fighting)
+            digger.boss_provoked = 1;
+            digger.boss_aggro = ent.boss_aggro;
         }
 
     } else if (ent.has_component(kPetal)) {
         if (ent.get_petal_id() == PetalID::kWeb ||
             ent.get_petal_id() == PetalID::kTriweb ||
-            ent.get_petal_id() == PetalID::kLargeWeb)
-            alloc_web(sim, PETAL_DATA[ent.get_petal_id()].attributes.radius, ent);
+            ent.get_petal_id() == PetalID::kLargeWeb) {
+            // (a cleared area leaves no webs behind)
+            if (!BitMath::at(ent.flags, EntityFlags::kNoDrops))
+                alloc_web(sim, PETAL_DATA[ent.get_petal_id()].attributes.radius, ent);
+        }
         else if (PETAL_DATA[ent.get_petal_id()].attributes.period > 0) {
             Entity &parent = sim->get_ent(ent.get_parent());
             if (get_sponge_period(sim, parent) == 0) {
@@ -168,6 +214,24 @@ void entity_on_death(Simulation *sim, Entity const &ent) {
         uint32_t numDrops = potential.size();
         if (numDrops > 3)
             numDrops = 3;
+        // A developer's menu can change what the flower drops: nothing (the petals stay with the
+        // player) or a petal they picked. A flower that just goes (leaving the sandbox) drops nothing.
+        uint8_t dev_drop = DevDrop::kNormal;
+        PetalID::T dev_petal = PetalID::kNone;
+        uint32_t dev_count = 0;
+        if (sim->ent_alive(ent.get_parent())) {
+            Entity const &owner = sim->get_ent(ent.get_parent());
+            if (owner.client != nullptr && owner.client->dev_active() && !BitMath::at(ent.flags, EntityFlags::kIsDespawning)) {
+                dev_drop = owner.client->dev_drop_mode;
+                dev_petal = (PetalID::T) owner.client->dev_drop_petal;
+                dev_count = owner.client->dev_drop_count;
+            }
+        }
+        if (dev_drop != DevDrop::kNormal) {
+            numDrops = 0;
+            if (dev_drop == DevDrop::kChosen && dev_petal != PetalID::kNone && dev_petal < PetalID::kNumPetals)
+                for (uint32_t i = 0; i < dev_count && i < MAX_DEV_DROP_COUNT; ++i) success_drops.push_back(dev_petal);
+        }
         for (uint32_t i = 0; i < numDrops; ++i) {
             PetalID::T p_id = potential.back();
             if (PETAL_DATA[p_id].rarity >= RarityID::kRare && frand() < 0.05) p_id = PetalID::kPollen;

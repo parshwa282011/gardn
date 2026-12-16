@@ -17,6 +17,9 @@ typedef std::array<uint8_t, AUTO_DELETE_MASK_BYTES> auto_delete_mask_t;
 // one bit per mob id: the mobs an observer shows on the minimap
 inline uint32_t const TRACKED_MOB_MASK_BYTES = div_round_up(MobID::kNumMobs, 8);
 typedef std::array<uint8_t, TRACKED_MOB_MASK_BYTES> tracked_mob_mask_t;
+// in the tracked_mob of a dot: the mob it follows is a boss
+inline uint8_t const TRACKED_BOSS_BIT = 0x80;
+static_assert(MobID::kNumMobs < TRACKED_BOSS_BIT);
 
 SERVER_ONLY(class Writer;)
 CLIENT_ONLY(class Reader;)

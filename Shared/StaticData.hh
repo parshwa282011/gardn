@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 
 extern float const PETAL_DISABLE_DELAY;
 extern float const PROGRESS_SAVE_DELAY;
@@ -112,6 +113,7 @@ inline std::array const MAP_DATA = std::to_array<struct ZoneDefinition>({
             { MobID::kBoulder, 100000 },
             { MobID::kEvilCentipede, 10000 },
             { MobID::kMassiveBeetle, 2500 },
+            { MobID::kMountain, 10 },
             { MobID::kAntHole, 2500 },
             { MobID::kSquare, 10 }
         },
@@ -129,7 +131,8 @@ inline std::array const MAP_DATA = std::to_array<struct ZoneDefinition>({
         .spawns = {},
         .difficulty = 4,
         .color = 0xff7a5c99,
-        .name = "PvE"
+        .name = "PvE",
+        .bosses = 1
     }
 });
 
@@ -148,6 +151,13 @@ std::array const ANTHOLE_SPAWNS = std::to_array<StaticArray<MobID::T, 3>>({
 });
 
 extern std::array<StaticArray<float, MAX_DROPS_PER_MOB>, MobID::kNumMobs> const MOB_DROP_CHANCES;
+
+// the boss version of every mob: its rarity, ability and loot table (see BossData)
+extern std::array<struct BossData, MobID::kNumMobs> const BOSS_DATA;
+// the chance per kill of the i-th petal of the boss' loot table (BOSS_DEFAULT_CHANCE filled in)
+extern float boss_drop_chance(MobID::T, uint32_t);
+// what a boss is called: "Boss " and the mob's name
+extern std::string boss_name(MobID::T);
 
 extern uint32_t score_to_pass_level(uint32_t);
 extern uint32_t score_to_level(uint32_t);

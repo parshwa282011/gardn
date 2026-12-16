@@ -15,10 +15,17 @@ Entity &alloc_mob(
 // every kind of mob can be a boss; the ones that come by themselves now and then are the creatures
 // (not the rocks, the holes, the digger...)
 bool mob_can_be_boss(MobID::T);
+// the mobs that come as bosses by themselves in FFA / TDM (the sandbox: any)
 bool mob_is_natural_boss(MobID::T);
-uint32_t count_bosses(Simulation *);
+// the chance that an allowed mob the PvE zone spawns now is a boss (0 while one is alive or after a kill)
+float natural_boss_chance(Simulation *);
+// a boss that counts as a natural one (the limit, the cooldown after its kill) and that everybody
+// in the world is told about: the PvE zone's, and the ones of the /summon chat command
+void announce_natural_boss(Simulation *, Entity &);
+// natural_only: only the bosses the zones spawned (not the summoned ones, not the dev menu's)
+uint32_t count_bosses(Simulation *, bool natural_only = false);
 Entity &alloc_player(Simulation *, EntityID const);
-// the /summon chat command: a mob a bit far from the player, in a random direction
+// the summon of the dev menu: a mob a bit far from the player, in a random direction
 Entity &summon_mob_near(Simulation *, Entity const &, MobID::T, bool boss = false);
 Entity &alloc_petal(Simulation *, PetalID::T, Entity const &);
 Entity &alloc_web(Simulation *, float, Entity const &);

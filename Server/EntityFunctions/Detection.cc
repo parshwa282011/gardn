@@ -3,6 +3,26 @@
 #include <Shared/Simulation.hh>
 #include <Shared/Entity.hh>
 
+void boss_add_aggro(Entity &boss, EntityID who) {
+    boss.boss_provoked = 1;
+    for (EntityID const id : boss.boss_aggro)
+        if (id == who) return;
+    // (a boss that is hit by this many players forgets the oldest one)
+    if (boss.boss_aggro.size() >= 32) boss.boss_aggro.erase(boss.boss_aggro.begin());
+    boss.boss_aggro.push_back(who);
+}
+
+bool boss_may_target(Entity const &boss, Entity const &candidate) {
+    if (!boss.has_component(kMob) || !boss.get_boss()) return true;
+    // (only the flowers of players are picked: the mobs are fair game, the Digger boss' war)
+    if (!candidate.has_component(kFlower) || candidate.has_component(kMob)) return true;
+    // (a boss that was woken without anyone to blame, like what comes out of a hole, goes for anyone)
+    if (boss.boss_aggro.empty()) return true;
+    for (EntityID const id : boss.boss_aggro)
+        if (id == candidate.id) return true;
+    return false;
+}
+
 EntityID find_nearest_enemy(Simulation *simulation, Entity const &entity, float radius) {
     if ((entity.id.id - entity.lifetime) % (TPS / 5) != 0) return NULL_ENTITY;
     if (entity.immunity_ticks > 0) return NULL_ENTITY;
@@ -13,6 +33,7 @@ EntityID find_nearest_enemy(Simulation *simulation, Entity const &entity, float 
         if (ent.get_team() == entity.get_team()) return;
         if (ent.immunity_ticks > 0) return;
         if (!ent.has_component(kMob) && !ent.has_component(kFlower)) return;
+        if (!boss_may_target(entity, ent)) return;
         if (sim->ent_alive(entity.get_parent())) {
             Entity &parent = sim->get_ent(entity.get_parent());
             float dist = Vector(ent.get_x()-parent.get_x(),ent.get_y()-parent.get_y()).magnitude();
@@ -32,6 +53,7 @@ EntityID find_nearest_anything(Simulation *simulation, Entity const &entity, flo
         if (!sim->ent_alive(ent.id) || ent.id == entity.id) return;
         if (ent.immunity_ticks > 0) return;
         if (!ent.has_component(kMob) && !ent.has_component(kFlower)) return;
+        if (!boss_may_target(entity, ent)) return;
         float dist = Vector(ent.get_x()-entity.get_x(),ent.get_y()-entity.get_y()).magnitude();
         if (dist < min_dist) { min_dist = dist; ret = ent.id; }
     });

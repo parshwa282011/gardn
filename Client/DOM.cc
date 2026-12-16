@@ -151,6 +151,30 @@ void DOM::toggle_fullscreen() {
     });
 }
 
+bool DOM::in_app() {
+    static int in_app = -1;
+    if (in_app < 0)
+        in_app = EM_ASM_INT({ return /RysteriaApp/i.test(navigator.userAgent) ? 1 : 0; });
+    return in_app != 0;
+}
+
+double DOM::safe_inset(int axis) {
+    // window.rysSafe is in index.html
+    return EM_ASM_DOUBLE({
+        try {
+            const s = window["rysSafe"]();
+            return Math.min(48, $0 ? s.y : s.x) * devicePixelRatio;
+        } catch (e) { return 0; }
+    }, axis);
+}
+
+bool DOM::chat_blocked() {
+    static int blocked = -1;
+    if (blocked < 0)
+        blocked = EM_ASM_INT({ return /RysteriaIOS/.test(navigator.userAgent) ? 1 : 0; });
+    return blocked != 0;
+}
+
 uint8_t DOM::text_input_focused() {
     return EM_ASM_INT({
         return (document.activeElement && document.activeElement.tagName == "INPUT") ? 1 : 0;
@@ -221,6 +245,31 @@ void DOM::voice_toggle() {
         const v = window["gardnVoice"];
         if (v) v["toggle"]();
     });
+}
+
+void DOM::voice_mute_toggle() {
+    EM_ASM({
+        const v = window["gardnVoice"];
+        if (v) v["mute"]();
+    });
+}
+
+bool DOM::voice_muted() {
+    return EM_ASM_INT({
+        const v = window["gardnVoice"];
+        return (v && v["isMuted"]()) ? 1 : 0;
+    }) != 0;
+}
+
+bool DOM::voice_mic_denied() {
+    return EM_ASM_INT({
+        const v = window["gardnVoice"];
+        return (v && v["isDenied"]()) ? 1 : 0;
+    }) != 0;
+}
+
+bool DOM::voice_blocked() {
+    return DOM::in_app();
 }
 
 void DOM::voice_update(uint32_t mine, std::string const &peers) {

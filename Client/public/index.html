@@ -50,18 +50,53 @@
     <div id="font-loader" style="font-family: Ubuntu;">hello!</div>
     <canvas id="canvas" width="0" height="0"></canvas>
     <script>
+        // How much room the screen takes away at the sides and at the top/bottom (the Dynamic Island, the notch, the
+        // rounded corners), in CSS pixels, read by the game (DOM::safe_inset). The Android app tells it in
+        // window.__rysSafe; a browser or the iOS app has it in the CSS env() values
+        window.rysSafe = (function () {
+            let probe = null, cache = { x: 0, y: 0 }, last = 0;
+            function read() {
+                try {
+                    if (window.__rysSafe) {
+                        const s = window.__rysSafe;
+                        return { x: Math.max(s.l || 0, s.r || 0), y: Math.max(s.t || 0, s.b || 0) };
+                    }
+                    if (!probe) {
+                        probe = document.createElement("div");
+                        probe.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;" +
+                            "padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";
+                        (document.body || document.documentElement).appendChild(probe);
+                    }
+                    const c = getComputedStyle(probe);
+                    const t = parseFloat(c.paddingTop) || 0, r = parseFloat(c.paddingRight) || 0;
+                    const b = parseFloat(c.paddingBottom) || 0, l = parseFloat(c.paddingLeft) || 0;
+                    return { x: Math.max(l, r), y: Math.max(t, b) };
+                } catch (e) { return { x: 0, y: 0 }; }
+            }
+            return function () {
+                const now = Date.now();
+                if (now - last > 400) { cache = read(); last = now; }
+                return cache;
+            };
+        })();
+    </script>
+    <script>
         // Login handoff. The Parteria page opens /gardn/#uuid=...&plp=... so that this page
         // has the login even when the browser does not share localStorage between the two
         // (tracking prevention, a private window, another host). It is taken out of the
         // address at once, kept in a variable (and in sessionStorage when that works) for
         // Socket.cc to read, and nothing else uses it.
         (() => {
+            // a test site (test-server.sh fills this in): the address of the page of the real
+            // site that hands a test login over. Empty on the real site
+            const testLogin = '';
+            if (testLogin) window['gardnTestLogin'] = testLogin;
             const find = (key) => {
                 const m = new RegExp('[#&]' + key + '=([^&]*)').exec(window.location.hash || '');
                 if (!m) return '';
                 try { return decodeURIComponent(m[1]).slice(0, 300); } catch (e) { return ''; }
             };
-            const uuid = find('uuid'), plp = find('plp');
+            const uuid = find('uuid'), plp = find('plp'), find_exp = find('exp');
             if (uuid && plp) {
                 window.gardnLogin = { uuid: uuid, plp: plp };
                 try { window.sessionStorage['gardn_uuid'] = uuid; window.sessionStorage['gardn_PL-P'] = plp; } catch (e) {}
@@ -74,11 +109,26 @@
             // Whether the login still works is up to the servers; when they say no (Socket.cc)
             // the player is sent there too.
             let loggedIn = !!window.gardnLogin;
+            const exp = Number(find_exp);
+            if (testLogin) {
+                // test logins last a day: an old one is dropped
+                try {
+                    if (exp) window.sessionStorage['gardn_exp'] = String(exp);
+                    const until = Number(window.sessionStorage['gardn_exp'] || 0);
+                    if (until && until * 1000 < Date.now()) {
+                        window.sessionStorage.removeItem('gardn_uuid');
+                        window.sessionStorage.removeItem('gardn_PL-P');
+                        window.sessionStorage.removeItem('gardn_exp');
+                    }
+                } catch (e) {}
+            }
             try { loggedIn = loggedIn || !!(window.sessionStorage['gardn_uuid'] && window.sessionStorage['gardn_PL-P']); } catch (e) {}
             try { loggedIn = loggedIn || !!(window.localStorage['uuid'] && window.localStorage['PL-P']); } catch (e) {}
             if (!loggedIn) {
                 window.gardnRedirecting = true;
-                window.location.replace('/login?next=' + encodeURIComponent(window.location.pathname));
+                window.location.replace(testLogin
+                    ? testLogin + '?to=' + encodeURIComponent(window.location.origin + window.location.pathname)
+                    : '/login?next=' + encodeURIComponent(window.location.pathname));
             }
         })();
     </script>
@@ -96,6 +146,8 @@
             const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
             let stream = null, enabled = false, mine = 0, sentState = 0, talking = false;
             let audioCtx = null, meterTimer = 0, quietSince = 0;
+            let muted = false;                // the mic is muted, the player still hears the others
+            let micDenied = false;            // no microphone access: voice chat is on (listening only), the mic stays muted
             let nextMsg = 1;
             const peers = new Map();          // flower code -> { pc, audio, ice, ready, dist, born }
             const partial = new Map();        // "from.msg" -> { n, parts, got }
@@ -241,8 +293,14 @@
                 } catch (e) {}
             }
 
+            // a muted mic sends silence (the connections to the others stay, so they can still be heard)
+            function applyMute() {
+                if (stream) stream.getAudioTracks().forEach((t) => { t.enabled = !muted; });
+                if (muted) { talking = false; quietSince = 0; }
+            }
+
             function disable() {
-                enabled = false; talking = false;
+                enabled = false; talking = false; muted = false; micDenied = false;
                 clearInterval(meterTimer); meterTimer = 0;
                 if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; }
                 if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
@@ -255,18 +313,63 @@
                     notice("Voice chat needs a secure page (https) and a microphone");
                     return;
                 }
-                navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false })
-                    .then((s) => {
-                        stream = s; enabled = true;
-                        setState(1);
-                        startMeter();
-                        notice("Voice chat on: players near you with it on can hear you");
-                    })
-                    .catch(() => notice("The microphone is blocked: allow it in the browser to use voice chat"));
+                getMic().then((s) => {
+                    stream = s; enabled = true; muted = false; micDenied = false;
+                    setState(1);
+                    startMeter();
+                    notice("Voice chat on: players near you with it on can hear you");
+                }).catch(() => {
+                    // No microphone access: voice chat still turns on, listening only. The mic stays muted and can not
+                    // be unmuted until access is given (B tries again; when access is allowed in the browser's settings
+                    // the mic is picked up by itself, still muted)
+                    enabled = true; muted = true; micDenied = true;
+                    setState(1);
+                    notice("Microphone access is blocked: you hear nearby players, your mic stays muted until you allow it");
+                    watchPermission();
+                });
+            }
+
+            function getMic() {
+                return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+            }
+
+            // the connections made without a mic are made again with it (they come back by themselves in a moment)
+            function gotMicLater(s, unmute) {
+                stream = s; micDenied = false; muted = !unmute;
+                applyMute();
+                for (const code of Array.from(peers.keys())) closePeer(code);
+                startMeter();
+            }
+
+            let watching = false;
+            function watchPermission() {
+                if (watching || !navigator.permissions || !navigator.permissions.query) return;
+                watching = true;
+                navigator.permissions.query({ name: "microphone" }).then((st) => {
+                    st.onchange = () => {
+                        if (st.state === "granted" && enabled && micDenied)
+                            getMic().then((s) => { gotMicLater(s, false); notice("Microphone allowed: press B to unmute"); }).catch(() => {});
+                    };
+                }).catch(() => {});
             }
 
             return {
                 toggle: () => { if (enabled) { disable(); notice("Voice chat off"); } else enable(); },
+                // only the mic: mute it / unmute it, voice chat stays on
+                mute: () => {
+                    if (!enabled) { notice("Voice chat is off: press V first"); return; }
+                    if (micDenied) {
+                        // no access yet: ask again; only a granted microphone can be unmuted
+                        getMic().then((s) => { gotMicLater(s, true); notice("Mic on"); })
+                            .catch(() => notice("Microphone access is blocked: allow it in your browser's settings to unmute"));
+                        return;
+                    }
+                    muted = !muted;
+                    applyMute();
+                    notice(muted ? "Mic muted: you still hear nearby players (B to unmute)" : "Mic on again");
+                },
+                isMuted: () => enabled && muted,
+                isDenied: () => enabled && micDenied,
                 update: update,
                 signal: signal,
                 // for tests: [code, connection state, volume]

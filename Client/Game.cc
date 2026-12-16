@@ -38,6 +38,7 @@ namespace Game {
     double notice_until = 0;
     std::array<uint8_t, PetalID::kNumPetals> seen_petals;
     std::array<uint8_t, MobID::kNumMobs> seen_mobs;
+    std::array<uint8_t, MobID::kNumMobs> seen_bosses;
     std::array<PetalID::T, 2 * MAX_SLOT_COUNT> cached_loadout = {PetalID::kNone};
 
     double timestamp = 0;
@@ -59,9 +60,14 @@ namespace Game {
     uint8_t auto_delete = 0;
     std::array<uint8_t, PetalID::kNumPetals> auto_delete_petals = {};
     uint8_t auto_delete_select = 0;
+    uint8_t show_auto_delete_menu = 0;
     uint8_t hold_attack = 0;
     uint8_t hold_defense = 0;
     std::array<uint8_t, MobID::kNumMobs> tracked_mobs = {};
+    std::array<uint8_t, MobID::kNumMobs> tracked_bosses = {};
+    uint32_t boss_alert_seen = UINT32_MAX;
+    std::string boss_alert;
+    double boss_alert_until = 0;
     uint8_t track_select = 0;
     float zoom = 1;
     uint8_t gamemode = 0;
@@ -76,6 +82,9 @@ namespace Game {
     std::string dev_score_text;
     std::string dev_search_text;
     std::string dev_squad_text;
+    std::string dev_restore_uuid;
+    std::string dev_restore_ids;
+    std::string dev_restore_level;
     uint8_t voice_wanted = 0;
 
     uint64_t recovery_id = 0;
@@ -170,10 +179,16 @@ void Game::init() {
         Ui::make_saving_indicator()
     );
     game_ui_window.add_child(
+        Ui::make_auto_delete_indicator()
+    );
+    game_ui_window.add_child(
         Ui::make_stab_timer()
     );
     game_ui_window.add_child(
         Ui::make_voice_button()
+    );
+    game_ui_window.add_child(
+        Ui::make_dev_button()
     );
     game_ui_window.add_child(
         Ui::make_stat_screen()
@@ -203,6 +218,9 @@ void Game::init() {
         Ui::make_dev_menu()
     );
     game_ui_window.add_child(
+        Ui::make_auto_delete_menu()
+    );
+    game_ui_window.add_child(
         new Ui::HContainer({
             new Ui::StaticText(20, "Parshwaznia")
         }, 20, 0, { .h_justify = Ui::Style::Left, .v_justify = Ui::Style::Top })
@@ -210,6 +228,21 @@ void Game::init() {
     Ui::make_petal_tooltips();
     other_ui_window.add_child(
         Ui::make_debug_stats()
+    );
+    // the announcement of a boss that came by itself
+    other_ui_window.add_child(
+        [](){
+            Ui::Element *elt = new Ui::HContainer({
+                new Ui::DynamicText(22, [](){ return Game::boss_alert; }, { .fill = 0xffff5555 })
+            }, 10, 5, {
+                .fill = 0x80000000,
+                .round_radius = 6,
+                .should_render = [](){ return Game::on_game_screen && Game::timestamp < Game::boss_alert_until; },
+                .v_justify = Ui::Style::Top
+            });
+            elt->y = 130;
+            return elt;
+        }()
     );
     // why something did not work, e.g. saving without a login
     other_ui_window.add_child(
@@ -278,10 +311,28 @@ void Game::reset() {
     respawn_level = 1;
     loadout_count = 5;
     show_dev_menu = 0;
+    show_auto_delete_menu = 0;
+    // (the count the next server sends is where its announcements start)
+    boss_alert_seen = UINT32_MAX;
     camera_id = player_id = NULL_ENTITY;
     for (uint32_t i = 0; i < 2 * MAX_SLOT_COUNT; ++i)
         cached_loadout[i] = PetalID::kNone;
     simulation.reset();
+}
+
+bool Game::dev_account() {
+    return simulation_ready && simulation.ent_exists(camera_id) && simulation.get_ent(camera_id).get_dev_account() != 0;
+}
+
+// a developer account with the dev skin on: the camera has the skin of its player
+bool Game::dev_skin_on() {
+    return dev_account() && simulation.get_ent(camera_id).get_dev() != 0;
+}
+
+// the playground tools work in the sandbox, and in every game mode for a developer with the skin on
+bool Game::dev_tools_open() {
+    if (!simulation_ready || !simulation.ent_exists(camera_id)) return false;
+    return simulation.arena_info.gamemode == Gamemode::kSandbox || dev_skin_on();
 }
 
 uint8_t Game::alive() {
@@ -336,7 +387,11 @@ void Game::tick(double time) {
     double a = Ui::window_width / 1920;
     double b = Ui::window_height / 1080;
     Game::scale = Ui::scale = std::max(a, b);
-    if (Input::is_mobile) Ui::scale *= 1.33;
+    // phones: the interface is bigger (a lot bigger in the apps: easier to read and to hit); the world keeps its size
+    if (Input::is_mobile) Ui::scale *= DOM::in_app() ? 1.7 : 1.33;
+    // the interface stays clear of the island / notch / corners, the world is drawn edge to edge
+    Ui::safe_x = DOM::safe_inset(0);
+    Ui::safe_y = DOM::safe_inset(1);
     if (alive()) {
         on_game_screen = 1;
         player_id = simulation.get_ent(camera_id).get_player();
@@ -361,6 +416,17 @@ void Game::tick(double time) {
         Entity &camera = simulation.get_ent(camera_id);
         gamemode = simulation.arena_info.gamemode;
         recovery_id = camera.get_recovery_id();
+        // a boss came by itself somewhere in the world: say which (not where)
+        uint32_t const alert_count = simulation.arena_info.boss_alert_count;
+        if (boss_alert_seen == UINT32_MAX) boss_alert_seen = alert_count;
+        else if (alert_count != boss_alert_seen) {
+            boss_alert_seen = alert_count;
+            MobID::T const mob_id = simulation.arena_info.boss_alert_mob;
+            if (mob_id < MobID::kNumMobs) {
+                boss_alert = std::format("A {} has appeared!", boss_name(mob_id));
+                boss_alert_until = timestamp + 8000;
+            }
+        }
         // the answer of the server to a squad request (the dev menu), shown as a notice
         static uint8_t seen_squad_result = 0;
         if (camera.get_squad_result() != seen_squad_result) {
@@ -380,6 +446,36 @@ void Game::tick(double time) {
                     break;
                 case SquadResult::kSquadsFull:
                     show_notice("Both squads exist already: join one with its code, or stay with the normal players");
+                    break;
+                default:
+                    break;
+            }
+        }
+        // what the server says about a developer command (restore, too many mobs)
+        static uint8_t seen_dev_result = 0;
+        if (camera.get_dev_result() != seen_dev_result) {
+            seen_dev_result = camera.get_dev_result();
+            switch (seen_dev_result & 15) {
+                case DevResult::kRestored:
+                    show_notice("Restored: the account has the save now");
+                    break;
+                case DevResult::kBadUuid:
+                    show_notice("That is not an account uuid (36 characters)");
+                    break;
+                case DevResult::kBadPetals:
+                    show_notice("The petal ids are numbers with commas, up to 24");
+                    break;
+                case DevResult::kMobLimit:
+                    show_notice("Too many mobs in the world: clear some first");
+                    break;
+                case DevResult::kSummonUsage:
+                    show_notice("Usage: /summon boss <mob id or name>  (or /summon <mob> for a normal one)");
+                    break;
+                case DevResult::kSummonDenied:
+                    show_notice("Only developers can summon that mob");
+                    break;
+                case DevResult::kBossLimit:
+                    show_notice(std::format("You already have {} bosses alive: kill one or use Clear mobs", SANDBOX_PLAYER_BOSS_LIMIT));
                     break;
                 default:
                     break;
@@ -544,11 +640,12 @@ void Game::tick(double time) {
             }
             // the mouse over the dev menu is for the menu, not for the flower: it does not
             // steer or press the petals (the keyboard still does)
-            bool const over_dev_menu = Game::show_dev_menu && Ui::dev_menu_contains_mouse();
-            uint8_t attack = (!Game::show_chat && !dev_typing && Input::keys_held.contains(' ')) || (!over_dev_menu && BitMath::at(Input::mouse_buttons_state, Input::LeftMouse));
-            uint8_t defend = (!Game::show_chat && !dev_typing && Input::keys_held.contains('\x10')) || (!over_dev_menu && BitMath::at(Input::mouse_buttons_state, Input::RightMouse));
+            bool const over_menu = (Game::show_dev_menu && Ui::dev_menu_contains_mouse()) ||
+                (Game::show_auto_delete_menu && Ui::auto_delete_menu_contains_mouse());
+            uint8_t attack = (!Game::show_chat && !dev_typing && Input::keys_held.contains(' ')) || (!over_menu && BitMath::at(Input::mouse_buttons_state, Input::LeftMouse));
+            uint8_t defend = (!Game::show_chat && !dev_typing && Input::keys_held.contains('\x10')) || (!over_menu && BitMath::at(Input::mouse_buttons_state, Input::RightMouse));
             Input::game_inputs.flags = (attack << InputFlags::kAttacking) | (defend << InputFlags::kDefending);
-            if (over_dev_menu && !Input::keyboard_movement)
+            if (over_menu && !Input::keyboard_movement)
                 Input::game_inputs.x = Input::game_inputs.y = 0;
         }
         // nothing pressed: the auto attack / auto defend of K and L stand in
@@ -557,7 +654,8 @@ void Game::tick(double time) {
             if (Game::hold_attack) BitMath::set(Input::game_inputs.flags, InputFlags::kAttacking);
             if (Game::hold_defense) BitMath::set(Input::game_inputs.flags, InputFlags::kDefending);
         }
-        if (!(Game::show_dev_menu && Ui::dev_menu_contains_mouse()) && Input::wheel_delta != 0)
+        if (!(Game::show_dev_menu && Ui::dev_menu_contains_mouse()) &&
+            !(Game::show_auto_delete_menu && Ui::auto_delete_menu_contains_mouse()) && Input::wheel_delta != 0)
             Game::zoom = fclamp(Game::zoom + Input::wheel_delta * 0.002f, 0, 1);
         send_inputs();
     } else
@@ -582,13 +680,29 @@ void Game::tick(double time) {
             Game::show_notice(hold_defense ? "Auto defend on. Press L to turn it off." : "Auto defend off.");
         }
     }
+    // Z: auto-delete on / off, C: the menu that picks the petals for it (ESC closes it too)
+    if (!Game::alive())
+        show_auto_delete_menu = 0;
+    else if (!show_chat && !dev_typing && !DOM::text_input_focused()) {
+        if (Input::keys_held_this_tick.contains('Z')) {
+            auto_delete = !auto_delete;
+            Game::show_notice(auto_delete ? "Auto-delete on. Press Z to turn it off." : "Auto-delete off.");
+        }
+        if (Input::keys_held_this_tick.contains('C'))
+            show_auto_delete_menu = !show_auto_delete_menu;
+        else if (Input::keys_held_this_tick.contains(27))
+            show_auto_delete_menu = 0;
+    }
     // proximity voice: V turns the mic on and off; every tenth of a second the script is told
     // who has the mic open around and how far they are (it connects, or drops, and sets the
     // volumes), and the server is told again when it forgot the state (a new flower)
     {
         static double next_voice_update = 0, next_voice_sync = 0;
-        if (Input::keys_held_this_tick.contains('V') && Game::alive() && !show_chat && !dev_typing && !DOM::text_input_focused())
+        if (Input::keys_held_this_tick.contains('V') && Game::alive() && !show_chat && !dev_typing && !DOM::text_input_focused() && !DOM::voice_blocked())
             DOM::voice_toggle();
+        // B: only the mic, muted / unmuted (voice chat stays on, the others can still be heard)
+        if (Input::keys_held_this_tick.contains('B') && Game::alive() && !show_chat && !dev_typing && !DOM::text_input_focused() && !DOM::voice_blocked())
+            DOM::voice_mute_toggle();
         if (timestamp >= next_voice_update) {
             next_voice_update = timestamp + 100;
             std::string peers;
@@ -611,9 +725,9 @@ void Game::tick(double time) {
             DOM::voice_update(mine, peers);
         }
     }
-    // the developer menu (\ opens and closes it, ESC closes it): only in the sandbox, for
-    // everybody in it. Not while typing in a text field
-    if (!Game::alive() || simulation.arena_info.gamemode != Gamemode::kSandbox)
+    // the developer menu (\ opens and closes it, ESC closes it): in the sandbox, for everybody
+    // in it, and in every game mode for a developer account. Not while typing in a text field
+    if (!Game::alive() || (simulation.arena_info.gamemode != Gamemode::kSandbox && !Game::dev_account()))
         show_dev_menu = 0;
     else if (!show_chat) {
         if (show_dev_menu && Input::keys_held_this_tick.contains(27)) {
@@ -632,7 +746,7 @@ void Game::tick(double time) {
     if (Input::keys_held_this_tick.contains('\r') && !enter_for_dev_menu) {
         if (!Game::alive())
             Game::spawn_in();
-        else
+        else if (!DOM::chat_blocked())
             Input::toggle_chat = true;
     }
 

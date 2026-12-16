@@ -11,9 +11,14 @@
 
 // The observer: the mobs the player selected in the mob gallery show up as dots on
 // their minimap. Every dot belongs to the camera of the player and follows its mob.
+// A boss is selected on its own (the boss side of the gallery card): selecting the mob does
+// not show where its bosses are.
 
-static bool _is_tracked(Entity const &player, MobID::T mob_id) {
-    return mob_id < MobID::kNumMobs && BitMath::at(player.tracked_mob_mask[mob_id / 8], mob_id % 8);
+static bool _is_tracked(Entity const &player, Entity const &mob) {
+    MobID::T const mob_id = mob.get_mob_id();
+    if (mob_id >= MobID::kNumMobs) return false;
+    tracked_mob_mask_t const &mask = mob.get_boss() ? player.tracked_boss_mask : player.tracked_mob_mask;
+    return BitMath::at(mask[mob_id / 8], mob_id % 8);
 }
 
 static void _tick_camera_tracking(Simulation *sim, Entity &camera) {
@@ -34,7 +39,7 @@ static void _tick_camera_tracking(Simulation *sim, Entity &camera) {
             Entity &dot = sim->get_ent(dot_id);
             if (active && sim->ent_alive(dot.tracked_target)) {
                 Entity const &mob = sim->get_ent(dot.tracked_target);
-                if (_is_tracked(*player, mob.get_mob_id())) {
+                if (_is_tracked(*player, mob)) {
                     dot.set_x(mob.get_x());
                     dot.set_y(mob.get_y());
                     followed.insert(mob.id);
@@ -54,7 +59,7 @@ static void _tick_camera_tracking(Simulation *sim, Entity &camera) {
     std::vector<EntityID> missing;
     sim->for_each<kMob>([&](Simulation *sim, Entity &mob) {
         if (dots.size() + missing.size() >= MAX_TRACKED_MOBS) return;
-        if (mob.pending_delete || !_is_tracked(*player, mob.get_mob_id())) return;
+        if (mob.pending_delete || !_is_tracked(*player, mob)) return;
         if (mob.has_component(kSegmented) && sim->ent_alive(mob.get_seg_head())) return;
         if (followed.contains(mob.id)) return;
         missing.push_back(mob.id);

@@ -39,6 +39,7 @@ static void calculate_leaderboard(Simulation *sim) {
 }
 
 void Simulation::on_tick() {
+    ++world_ticks;
     spatial_hash.refresh(ARENA_WIDTH, ARENA_HEIGHT);
     // (before the spawns, which use it)
     tick_luck_behavior(this);
@@ -69,6 +70,7 @@ void Simulation::on_tick() {
     for_each<kPetal>(tick_petal_behavior);
     for_each<kHealth>(tick_health_behavior);
     spatial_hash.collide(on_collide);
+    tick_auto_delete_hold(this);
     tick_curse_behavior(this);
     tick_tracking_behavior(this);
     for_each<kDrop>(tick_drop_behavior);

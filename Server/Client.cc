@@ -20,13 +20,29 @@
 #include <limits>
 #include <sstream>
 
-Client::Client() : game(nullptr) {}
+// the /summon chat command (below)
+static void _summon_command(Client *, Simulation *, Entity &, std::string const &);
+
+// the mobs in the world that did not come with a zone (the ones the PvP area spawns by itself
+// do not count). Counted among all entities: commands come between ticks, many at a time
+static uint32_t _summoned_mob_count(Simulation *simulation) {
+    uint32_t mobs = 0;
+    simulation->for_each_allocated([&](Simulation *, Entity &mob) {
+        if (mob.has_component(kMob) && !mob.pending_delete && !BitMath::at(mob.flags, EntityFlags::kSpawnedFromZone)) ++mobs;
+    });
+    return mobs;
+}
+
+Client::Client() : game(nullptr) {
+    static uint32_t next_serial = 0;
+    serial = ++next_serial;
+}
 
 void Client::init(uint64_t recovery_id, uint8_t gamemode, std::vector<PlayerProgress> const &saves) {
     DEBUG_ONLY(assert(game == nullptr);)
     DEBUG_ONLY(recovery_id = 0;)
     EntityID camera_id = NULL_ENTITY;
-    for (GameInstance &game : Server::games) {
+    Server::games.for_each([&](GameInstance &game){
         game.simulation.for_each<kCamera>([&](Simulation *sim, Entity &ent){
             if (ent.get_recovery_id() == recovery_id) {
                 assert(camera_id == NULL_ENTITY);
@@ -34,40 +50,59 @@ void Client::init(uint64_t recovery_id, uint8_t gamemode, std::vector<PlayerProg
                 gamemode = game.gamemode;
             }
         });
-    }
+    });
     if (camera_id == NULL_ENTITY && Server::is_draining) {
         disconnect(CloseReason::kOutdated, "Outdated Version");
         return;
     }
-    Server::games[gamemode].add_client(this, camera_id);
+    // TDM and the sandbox cannot both be on: the player starts in FFA instead
+    uint8_t const wanted = gamemode;
+    if (camera_id == NULL_ENTITY && !Server::games.can_open(gamemode, this))
+        gamemode = Gamemode::kFFA;
+    Server::games.open(gamemode).add_client(this, camera_id);
+    if (gamemode != wanted) world_busy(wanted);
     if (camera_id == NULL_ENTITY)
         game->show_progress_saves(this, saves);
 }
 
-void Client::move(GameInstance *new_game) {
-    if (game == new_game) return;
+void Client::world_busy(uint8_t wanted) {
+    Writer writer(Server::OUTGOING_PACKET);
+    writer.write<uint8_t>(Clientbound::kWorldBusy);
+    writer.write<uint8_t>(wanted);
+    writer.write<uint8_t>(Server::games.extra_mode());
+    send_packet(writer.packet, writer.at - writer.packet);
+}
+
+void Client::move(uint8_t mode) {
+    if (game->mode() == mode) return;
     Entity &old_camera = game->simulation.get_ent(camera);
-    bool entering_sandbox = new_game->gamemode == Gamemode::kSandbox;
-    bool leaving_sandbox = game->gamemode == Gamemode::kSandbox;
+    bool entering_sandbox = mode == Gamemode::kSandbox;
+    bool leaving_sandbox = game->mode() == Gamemode::kSandbox;
+    // copied now: the world left behind may be taken down to make room
+    auto const old_level = old_camera.get_respawn_level();
+    std::array<PetalID::T, 2 * MAX_SLOT_COUNT> old_inventory;
+    for (uint32_t i = 0; i < 2 * MAX_SLOT_COUNT; ++i)
+        old_inventory[i] = old_camera.get_inventory(i);
     if (entering_sandbox) {
         sandbox_snapshot = true;
-        sandbox_respawn_level = old_camera.get_respawn_level();
+        sandbox_respawn_level = old_level;
         for (uint32_t i = 0; i < 2 * MAX_SLOT_COUNT; ++i)
-            sandbox_inventory[i] = old_camera.get_inventory(i);
+            sandbox_inventory[i] = old_inventory[i];
     }
     // the saves are the entities of the old camera: they move with the player
     std::vector<PlayerProgress> saves = game->progress_of(this);
     game->simulation.request_delete(camera);
-    new_game->add_client(this, NULL_ENTITY);
+    game->remove_client(this);
+    Server::games.open(mode).add_client(this, NULL_ENTITY);
     game->show_progress_saves(this, saves);
     Entity &new_camera = game->simulation.get_ent(camera);
     // out of the sandbox the player gets back what they went in with (a player who
     // joined in the sandbox has nothing to get back and starts as everyone does)
     if (!leaving_sandbox || sandbox_snapshot) {
-        new_camera.set_respawn_level(leaving_sandbox ? sandbox_respawn_level : old_camera.get_respawn_level());
+        new_camera.set_respawn_level(leaving_sandbox ? sandbox_respawn_level : old_level);
         for (uint32_t i = 0; i < 2 * MAX_SLOT_COUNT; ++i) {
             PetalTracker::remove_petal(new_camera.get_inventory(i));
-            new_camera.set_inventory(i, leaving_sandbox ? sandbox_inventory[i] : old_camera.get_inventory(i));
+            new_camera.set_inventory(i, leaving_sandbox ? sandbox_inventory[i] : old_inventory[i]);
             PetalTracker::add_petal(new_camera.get_inventory(i));
         }
     }
@@ -166,7 +201,7 @@ void Client::on_message(WebSocket *ws, std::string_view message, uint64_t code) 
                 validator.validate_uint8() &&
                 validator.validate_uint8() &&
                 validator.validate_uint8();
-            for (uint32_t i = 0; i < AUTO_DELETE_MASK_BYTES + TRACKED_MOB_MASK_BYTES; ++i)
+            for (uint32_t i = 0; i < AUTO_DELETE_MASK_BYTES + 2 * TRACKED_MOB_MASK_BYTES; ++i)
                 valid = valid && validator.validate_uint8();
             if (client->check_invalid(valid)) return;
             float x = reader.read<float>();
@@ -187,6 +222,8 @@ void Client::on_message(WebSocket *ws, std::string_view message, uint64_t code) 
                 player.auto_delete_mask[i] = reader.read<uint8_t>();
             for (uint32_t i = 0; i < TRACKED_MOB_MASK_BYTES; ++i)
                 player.tracked_mob_mask[i] = reader.read<uint8_t>();
+            for (uint32_t i = 0; i < TRACKED_MOB_MASK_BYTES; ++i)
+                player.tracked_boss_mask[i] = reader.read<uint8_t>();
             break;
         }
         case Serverbound::kClientSpawn: {
@@ -201,7 +238,15 @@ void Client::on_message(WebSocket *ws, std::string_view message, uint64_t code) 
             reader.read<std::string>(pwd);
             if (client->check_invalid(UTF8Parser::is_valid_utf8(name))) return;
             for (char &c : pwd) c ^= pwd.capacity();
-            uint8_t dev = pwd == "ez hax"; // feel free to use
+            // The dev password is an easter egg: it gives the dev skin and nothing else. A
+            // developer account (accounts.is_dev) is the one that opens the dev menu, and it
+            // picks the skin there: the password only counts the first time they spawn.
+            bool const pwd_ok = pwd == "ez hax"; // feel free to use
+            if (!client->dev_account || !client->dev_skin_chosen) {
+                client->dev_skin = pwd_ok;
+                client->dev_skin_chosen = client->dev_account;
+            }
+            uint8_t const dev = client->dev_skin;
             // a save is never used up in the sandbox: nothing there is kept
             if (client->game->gamemode == Gamemode::kSandbox) restore_id = 0;
 #ifdef WASM_SERVER
@@ -210,7 +255,7 @@ void Client::on_message(WebSocket *ws, std::string_view message, uint64_t code) 
                 if (client->restoring) break;
                 client->restoring = 1;
                 client->restoring_name = name;
-                client->restoring_dev = dev;
+                client->restoring_skin = dev;
                 client->restoring_id = restore_id;
                 Master::request_restore(ws->id(), client->account_uuid, restore_id);
                 break;
@@ -252,84 +297,21 @@ void Client::on_message(WebSocket *ws, std::string_view message, uint64_t code) 
         case Serverbound::kChatSend: {
             if (!client->alive()) break;
             std::string text;
-            // commands (/summon, /restore) are longer than a chat line
-            if (client->check_invalid(validator.validate_string(MAX_COMMAND_LENGTH))) return;
+            if (client->check_invalid(validator.validate_string(MAX_CHAT_LENGTH))) return;
             reader.read<std::string>(text);
             if (client->check_invalid(UTF8Parser::is_valid_utf8(text))) return;
             if (text.size() == 0) break;
             Simulation *simulation = &client->game->simulation;
             Entity &camera = simulation->get_ent(client->camera);
             Entity &player = simulation->get_ent(camera.get_player());
-            // Commands are never shown to the others and never logged: they hold the password.
-            bool is_summon = text.rfind("/summon", 0) == 0;
-            bool is_restore = text.rfind("/restore", 0) == 0;
-            if (is_summon || is_restore) {
-                if (client->summon_fails >= 5) break;
-                if (is_summon) {
-                    // /summon <mob id> <password>
-                    std::istringstream args(text.substr(7));
-                    std::string id_text, password;
-                    args >> id_text >> password;
-                    if (!Master::summon_password_ok(password)) {
-                        ++client->summon_fails;
-                        std::cout << "summon refused for " << name_or_unnamed(player.get_name()) << '\n';
-                        break;
-                    }
-                    char *end = nullptr;
-                    unsigned long mob_id = std::strtoul(id_text.c_str(), &end, 10);
-                    if (id_text.empty() || *end != 0 || mob_id >= MobID::kNumMobs) break;
-                    summon_mob_near(simulation, player, (MobID::T) mob_id);
-                    std::cout << "summon " << MOB_DATA[mob_id].name << " by " << name_or_unnamed(player.get_name()) << '\n';
-                    break;
-                }
-                // /restore <account uuid> [petal ids, up to 24] <password> [level]
-                size_t open = text.find('['), close = text.find(']');
-                if (open == std::string::npos || close == std::string::npos || close < open) break;
-                std::string uuid, password;
-                std::istringstream(text.substr(8, open - 8)) >> uuid;
-                std::istringstream tail(text.substr(close + 1));
-                long level = 0;
-                tail >> password >> level;
-                if (!Master::summon_password_ok(password)) {
-                    ++client->summon_fails;
-                    std::cout << "restore refused for " << name_or_unnamed(player.get_name()) << '\n';
-                    break;
-                }
-                bool uuid_ok = uuid.size() == 36;
-                for (char c : uuid) uuid_ok = uuid_ok && (c == '-' || isxdigit((unsigned char) c));
-                if (!uuid_ok) break;
-                std::string list = text.substr(open + 1, close - open - 1);
-                for (char &c : list) if (c == ',') c = ' ';
-                std::istringstream ids(list);
-                struct PlayerProgress progress = {};
-                size_t count = 0;
-                long id;
-                bool list_ok = true;
-                while (ids >> id) {
-                    if (id < 0 || id >= PetalID::kNumPetals || count >= 2 * MAX_SLOT_COUNT) { list_ok = false; break; }
-                    progress.loadout[count++] = (PetalID::T) id;
-                }
-                if (!list_ok || !ids.eof()) break;
-                if (level < 1 || level > (long) MAX_LEVEL) {
-                    // the array is [slots][12 secondary]: the slots are what comes before the last 12
-                    size_t used = count;
-                    while (used > 0 && progress.loadout[used - 1] == PetalID::kNone) --used;
-                    size_t slots = used > MAX_SLOT_COUNT ? used - MAX_SLOT_COUNT : 0;
-                    slots = std::min<size_t>(std::max<size_t>(slots, 5), MAX_SLOT_COUNT);
-                    level = 1;
-                    while (level < (long) MAX_LEVEL && loadout_slots_at_level(level) < slots) ++level;
-                }
-                progress.score = level_to_score((uint32_t) level);
-                while (progress.restore_id == 0)
-                    progress.restore_id = (static_cast<uint64_t>(std::rand()) << 32) | std::rand();
-                Master::save(uuid, progress);
-                // the account of the sender sees it at once, anyone else when they log in
-                if (client->account_uuid == uuid)
-                    camera.progress_saves.push_back(alloc_progress(simulation, progress, camera).id);
-                std::cout << "restore for " << uuid << " (level " << level << ") by " << name_or_unnamed(player.get_name()) << '\n';
+            text = UTF8Parser::trunc_string(text, MAX_CHAT_LENGTH);
+            // the chat command /summon [boss] <mob id or name>, for everybody: a boss summoned this way
+            // is like a natural one (the announcement, the limit, the cooldown after its kill). Never
+            // shown as a chat bubble.
+            if (text.rfind("/summon", 0) == 0) {
+                _summon_command(client, simulation, player, text);
                 break;
             }
-            text = UTF8Parser::trunc_string(text, MAX_CHAT_LENGTH);
             if (player.chat_sent != NULL_ENTITY) break;
             player.chat_sent = alloc_chat(simulation, text, player).id;
             std::cout << "chat " << name_or_unnamed(player.get_name()) << ": " << text << '\n';
@@ -341,6 +323,11 @@ void Client::on_message(WebSocket *ws, std::string_view message, uint64_t code) 
             if (client->check_invalid(gamemode < Gamemode::kNumGamemodes)) return;
             // the way out of the sandbox works while playing (the X on the screen)
             bool leaving_sandbox = client->game->gamemode == Gamemode::kSandbox && gamemode != Gamemode::kSandbox;
+            // only one of TDM and the sandbox is on at a time
+            if (!Server::games.can_open(gamemode, client)) {
+                client->world_busy(gamemode);
+                break;
+            }
             if (client->alive()) {
                 if (!leaving_sandbox) break;
                 // the flower just goes: no drops, no death
@@ -349,36 +336,111 @@ void Client::on_message(WebSocket *ws, std::string_view message, uint64_t code) 
                 player.last_damaged_by = NULL_ENTITY;
                 BitMath::set(player.flags, EntityFlags::kIsDespawning);
             }
-            client->move(&Server::games[gamemode]);
+            client->move(gamemode);
             break;
         }
         case Serverbound::kDevCommand: {
-            // the developer menu: only in the sandbox, for whoever is playing in it
-            // (nothing in there is kept), never in the other modes
-            if (client->game->gamemode != Gamemode::kSandbox || !client->alive()) break;
+            if (!client->alive()) break;
             if (client->check_invalid(validator.validate_uint8())) return;
             Simulation *simulation = &client->game->simulation;
             Entity &camera = simulation->get_ent(client->camera);
             Entity &player = simulation->get_ent(camera.get_player());
-            switch (reader.read<uint8_t>()) {
+            bool const sandbox = client->game->gamemode == Gamemode::kSandbox;
+            // The playground tools (level, petals, mobs, squads...) are for everybody in the sandbox
+            // (nothing in there is kept) and, in every game mode, for a developer account that has
+            // the dev skin on. The skin switch, the drops and the restore are for developers only.
+            bool const tools = sandbox || client->dev_active();
+            uint8_t const command = reader.read<uint8_t>();
+            switch (command) {
+                case DevCommandID::kToggleSkin:
+                    if (!client->dev_account) break;
+                    client->dev_skin_chosen = 1;
+                    client->set_dev_skin(!client->dev_skin);
+                    break;
+                case DevCommandID::kSetDrops: {
+                    if (!client->dev_active()) break;
+                    if (client->check_invalid(validator.validate_uint8() && validator.validate_uint8() && validator.validate_uint8())) return;
+                    uint8_t mode = reader.read<uint8_t>();
+                    uint8_t petal_id = reader.read<uint8_t>();
+                    uint8_t count = reader.read<uint8_t>();
+                    if (client->check_invalid(mode <= DevDrop::kChosen && petal_id < PetalID::kNumPetals)) return;
+                    if (petal_id == PetalID::kNone) petal_id = PetalID::kBasic;
+                    if (petal_id == PetalID::kDevStabOSC && !DEV_STAB_OSC_ENABLED) petal_id = PetalID::kBasic;
+                    client->dev_drop_mode = mode;
+                    client->dev_drop_petal = petal_id;
+                    client->dev_drop_count = std::min<uint32_t>(std::max<uint32_t>(count, 1), MAX_DEV_DROP_COUNT);
+                    client->sync_dev_state();
+                    break;
+                }
+                case DevCommandID::kRestore: {
+                    if (!client->dev_active()) break;
+                    if (client->check_invalid(validator.validate_string(MAX_UUID_LENGTH))) return;
+                    std::string uuid, list;
+                    reader.read<std::string>(uuid);
+                    if (client->check_invalid(validator.validate_string(MAX_COMMAND_LENGTH))) return;
+                    reader.read<std::string>(list);
+                    if (client->check_invalid(validator.validate_uint8())) return;
+                    uint8_t level = reader.read<uint8_t>();
+                    // (what the Restore tab of the menu asks for: the account gets a save with that loadout)
+                    bool uuid_ok = uuid.size() == 36;
+                    for (char c : uuid) uuid_ok = uuid_ok && (c == '-' || isxdigit((unsigned char) c));
+                    if (!uuid_ok) { client->dev_notice(DevResult::kBadUuid); break; }
+                    for (char &c : list) if (c == ',') c = ' ';
+                    std::istringstream ids(list);
+                    struct PlayerProgress progress = {};
+                    size_t count = 0;
+                    long id;
+                    bool list_ok = true;
+                    while (ids >> id) {
+                        if (id < 0 || id >= PetalID::kNumPetals || count >= 2 * MAX_SLOT_COUNT) { list_ok = false; break; }
+                        progress.loadout[count++] = (PetalID::T) id;
+                    }
+                    if (!list_ok || !ids.eof()) { client->dev_notice(DevResult::kBadPetals); break; }
+                    if (level < 1 || level > MAX_LEVEL) {
+                        // the array is [slots][12 secondary]: the slots are what comes before the last 12
+                        size_t used = count;
+                        while (used > 0 && progress.loadout[used - 1] == PetalID::kNone) --used;
+                        size_t slots = used > MAX_SLOT_COUNT ? used - MAX_SLOT_COUNT : 0;
+                        slots = std::min<size_t>(std::max<size_t>(slots, 5), MAX_SLOT_COUNT);
+                        level = 1;
+                        while (level < MAX_LEVEL && loadout_slots_at_level(level) < slots) ++level;
+                    }
+                    progress.score = level_to_score(level);
+                    while (progress.restore_id == 0)
+                        progress.restore_id = (static_cast<uint64_t>(std::rand()) << 32) | std::rand();
+                    Master::save(uuid, progress);
+                    // the account of the sender sees it at once, anyone else when they log in
+                    if (client->account_uuid == uuid)
+                        camera.progress_saves.push_back(alloc_progress(simulation, progress, camera).id);
+                    std::cout << "restore for " << uuid << " (level " << +level << ") by " << name_or_unnamed(player.get_name()) << '\n';
+                    client->dev_notice(DevResult::kRestored);
+                    break;
+                }
                 case DevCommandID::kSetLevel: {
+                    if (!tools) break;
                     if (client->check_invalid(validator.validate_uint8())) return;
                     uint32_t level = std::min<uint32_t>(std::max<uint32_t>(reader.read<uint8_t>(), 1), MAX_LEVEL);
+                    if (!sandbox) client->mark_dev_used();
                     player.set_score(level_to_score(level));
                     player.health = player.max_health; // max_health follows on the next tick
                     break;
                 }
                 case DevCommandID::kSetScore: {
+                    if (!tools) break;
                     if (client->check_invalid(validator.validate_uint32())) return;
+                    if (!sandbox) client->mark_dev_used();
                     player.set_score(std::min<uint32_t>(reader.read<uint32_t>(), level_to_score(MAX_LEVEL)));
                     break;
                 }
                 case DevCommandID::kGivePetal: {
+                    if (!tools) break;
                     if (client->check_invalid(validator.validate_uint8())) return;
                     uint8_t petal_id = reader.read<uint8_t>();
                     if (client->check_invalid(petal_id < PetalID::kNumPetals)) return;
                     // there is only one of each unique petal in all the games
                     if (petal_id == PetalID::kNone || PETAL_DATA[petal_id].rarity == RarityID::kUnique) break;
+                    if (petal_id == PetalID::kDevStabOSC && !DEV_STAB_OSC_ENABLED) break;
+                    if (!sandbox) client->mark_dev_used();
                     for (uint32_t i = 0; i < player.get_loadout_count() + MAX_SLOT_COUNT; ++i) {
                         if (player.get_loadout_ids(i) != PetalID::kNone) continue;
                         player.set_loadout_ids(i, petal_id);
@@ -388,28 +450,33 @@ void Client::on_message(WebSocket *ws, std::string_view message, uint64_t code) 
                     break;
                 }
                 case DevCommandID::kToggleInvincible: {
+                    if (!tools) break;
+                    if (!sandbox) client->mark_dev_used();
                     uint8_t on = !camera.get_dev_invincible();
                     camera.set_dev_invincible(on);
                     player.set_dev_invincible(on);
                     break;
                 }
                 case DevCommandID::kSpawnMob: {
+                    if (!tools) break;
                     if (client->check_invalid(validator.validate_uint8() && validator.validate_uint8())) return;
                     uint8_t mob_id = reader.read<uint8_t>();
                     bool boss = reader.read<uint8_t>() != 0;
                     if (client->check_invalid(mob_id < MobID::kNumMobs)) return;
-                    if (MOB_DATA[mob_id].rarity == RarityID::kUnique) break; // they drop unique petals
+                    // the unique mobs drop unique petals: only a developer summons them
+                    if (MOB_DATA[mob_id].rarity == RarityID::kUnique && !client->dev_active()) break;
+                    if (!mob_can_be_boss(mob_id)) boss = false;
                     // the world has room for a limited number of entities
-                    // (the ones the PvP area spawns by itself do not count)
-                    uint32_t mobs = 0;
-                    simulation->for_each<kMob>([&](Simulation *, Entity &mob) {
-                        if (!BitMath::at(mob.flags, EntityFlags::kSpawnedFromZone)) ++mobs;
-                    });
-                    if (mobs >= 300) break;
-                    summon_mob_near(simulation, player, (MobID::T) mob_id, boss);
+                    if (_summoned_mob_count(simulation) >= 300) { client->dev_notice(DevResult::kMobLimit); break; }
+                    if (sandbox && boss && !client->game->player_boss_allowed(client)) { client->dev_notice(DevResult::kBossLimit); break; }
+                    if (!sandbox) client->mark_dev_used();
+                    Entity &mob = summon_mob_near(simulation, player, (MobID::T) mob_id, boss);
+                    if (sandbox && mob.get_boss()) client->game->add_player_boss(client, mob.id);
+                    std::cout << "summon " << (boss ? "boss " : "") << MOB_DATA[mob_id].name << " by " << name_or_unnamed(player.get_name()) << '\n';
                     break;
                 }
                 case DevCommandID::kReloadPetals: {
+                    if (!tools) break;
                     // every petal that is not out is ready to come out right now
                     for (uint32_t i = 0; i < player.get_loadout_count(); ++i) {
                         LoadoutSlot &slot = player.loadout[i];
@@ -422,9 +489,11 @@ void Client::on_message(WebSocket *ws, std::string_view message, uint64_t code) 
                     break;
                 }
                 case DevCommandID::kSquadCreate:
+                    if (!tools) break;
                     client->game->squad_create(client);
                     break;
                 case DevCommandID::kSquadJoin: {
+                    if (!tools) break;
                     if (client->check_invalid(validator.validate_string(2 * SQUAD_CODE_LENGTH))) return;
                     std::string code;
                     reader.read<std::string>(code);
@@ -432,13 +501,16 @@ void Client::on_message(WebSocket *ws, std::string_view message, uint64_t code) 
                     break;
                 }
                 case DevCommandID::kSquadLeave:
+                    if (!tools) break;
                     client->game->squad_leave(client);
                     break;
                 case DevCommandID::kClearMobs: {
-                    // they just go: no drops, no score
+                    if (!tools) break;
+                    // they just go: no drops, no score (the diggers too, which are flowers as well)
                     simulation->for_each<kMob>([&](Simulation *sim, Entity &mob) {
-                        if (mob.has_component(kFlower) || mob.pending_delete) return;
+                        if (mob.pending_delete) return;
                         BitMath::set(mob.flags, EntityFlags::kIsDespawning);
+                        mob.despawn_tick = 0;
                         sim->request_delete(mob.id);
                     });
                     break;
@@ -509,12 +581,13 @@ void Client::on_disconnect(WebSocket *ws, int code, std::string_view message) {
     client->remove();
 }
 
-void Client::on_account(uint8_t status, std::vector<PlayerProgress> &saves) {
+void Client::on_account(uint8_t status, std::vector<PlayerProgress> &saves, bool is_dev) {
     verifying = 0;
     if (status == 2) { disconnect(CloseReason::kExpired, "Session Expired"); return; }
     if (status == 3) { disconnect(CloseReason::kServer, "Server Error"); return; }
     if (status != 1) { disconnect(CloseReason::kUnauthorized, "Not Logged In"); return; }
     verified = 1;
+    dev_account = is_dev;
     // the list is only passed on: the camera gets one entity per save and this
     // server holds on to nothing else
     init(pending_recovery_id, pending_gamemode, saves);
@@ -531,8 +604,81 @@ void Client::on_restore(uint8_t status, PlayerProgress const *progress) {
     // gone from the master: the entity on the player's screen is stale
     if (status == 4) game->drop_progress(this, restoring_id);
     // could not ask the master: the save is still there, spawn without it
-    spawn(restoring_name, restoring_dev, status == 1 ? progress : nullptr);
+    spawn(restoring_name, restoring_skin, status == 1 ? progress : nullptr);
     restoring_name.clear();
+}
+
+void Client::set_dev_skin(uint8_t on) {
+    dev_skin = on;
+    if (game == nullptr || !game->simulation.ent_exists(camera)) return;
+    Simulation *simulation = &game->simulation;
+    Entity &cam = simulation->get_ent(camera);
+    cam.set_dev(on);
+    if (simulation->ent_alive(cam.get_player())) simulation->get_ent(cam.get_player()).set_dev(on);
+    sync_dev_state();
+    std::cout << "dev skin " << (on ? "on" : "off") << " for " << (account_uuid.empty() ? "?" : account_uuid) << '\n';
+}
+
+void Client::sync_dev_state() {
+    if (game == nullptr || !game->simulation.ent_exists(camera)) return;
+    Entity &cam = game->simulation.get_ent(camera);
+    cam.set_dev_account(dev_account);
+    // what only a developer with the skin on may have: nobody else's flower drops anything special
+    bool const active = dev_active();
+    cam.set_dev_drop_mode(active ? dev_drop_mode : DevDrop::kNormal);
+    cam.set_dev_drop_petal((PetalID::T) dev_drop_petal);
+    cam.set_dev_drop_count(dev_drop_count);
+}
+
+void Client::mark_dev_used() {
+    dev_used = 1;
+    if (game != nullptr && game->simulation.ent_exists(camera))
+        BitMath::set(game->simulation.get_ent(camera).flags, EntityFlags::kDevUsed);
+}
+
+static std::string _lower(std::string s) {
+    for (char &c : s) c = (char) std::tolower((unsigned char) c);
+    return s;
+}
+
+static void _summon_command(Client *client, Simulation *simulation, Entity &player, std::string const &text) {
+    std::istringstream in(text.substr(7));
+    std::vector<std::string> words;
+    for (std::string w; in >> w;) words.push_back(_lower(w));
+    bool boss = !words.empty() && words[0] == "boss";
+    if (boss) words.erase(words.begin());
+    if (words.empty()) { client->dev_notice(DevResult::kSummonUsage); return; }
+    // a number is the mob id, anything else its name (spaces or not: "fire ant", "fireant")
+    MobID::T mob_id = MobID::kNumMobs;
+    std::string name;
+    for (std::string const &w : words) name += w;
+    if (std::all_of(name.begin(), name.end(), [](char c){ return std::isdigit((unsigned char) c); }) && name.size() <= 3) {
+        uint32_t n = std::stoul(name);
+        if (n < MobID::kNumMobs) mob_id = (MobID::T) n;
+    } else {
+        for (MobID::T id = 0; id < MobID::kNumMobs && mob_id == MobID::kNumMobs; ++id) {
+            std::string mob_name = _lower(MOB_DATA[id].name);
+            std::erase(mob_name, ' ');
+            if (mob_name == name) mob_id = id;
+        }
+    }
+    if (mob_id >= MobID::kNumMobs) { client->dev_notice(DevResult::kSummonUsage); return; }
+    // the unique mobs drop unique petals: only a developer summons them
+    if (MOB_DATA[mob_id].rarity == RarityID::kUnique && !client->dev_active()) { client->dev_notice(DevResult::kSummonDenied); return; }
+    if (_summoned_mob_count(simulation) >= 300) { client->dev_notice(DevResult::kMobLimit); return; }
+    if (boss && !mob_can_be_boss(mob_id)) boss = false;
+    bool const sandbox_boss = boss && client->game->gamemode == Gamemode::kSandbox;
+    if (sandbox_boss && !client->game->player_boss_allowed(client)) { client->dev_notice(DevResult::kBossLimit); return; }
+    Entity &mob = summon_mob_near(simulation, player, mob_id, boss);
+    if (sandbox_boss && mob.get_boss()) client->game->add_player_boss(client, mob.id);
+    if (boss && mob.get_boss()) announce_natural_boss(simulation, mob);
+    std::cout << "/summon " << (boss ? "boss " : "") << MOB_DATA[mob_id].name << " by " << name_or_unnamed(player.get_name()) << '\n';
+}
+
+void Client::dev_notice(uint8_t result) {
+    if (game == nullptr || !game->simulation.ent_exists(camera)) return;
+    Entity &cam = game->simulation.get_ent(camera);
+    cam.set_dev_result((uint8_t) ((((cam.get_dev_result() >> 4) + 1) << 4) | (result & 15)));
 }
 
 void Client::spawn(std::string const &name, uint8_t dev, PlayerProgress const *progress) {
@@ -545,6 +691,7 @@ void Client::spawn(std::string const &name, uint8_t dev, PlayerProgress const *p
     player.set_name(name);
     camera.set_dev(dev);
     player.set_dev(dev);
+    sync_dev_state();
     // In the normal modes a new flower (a restore is one too) gets 5 seconds to get
     // out of danger: no collisions, and nothing targets it or hurts it. The sandbox
     // does not need it.

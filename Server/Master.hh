@@ -49,7 +49,4 @@ namespace Master {
     // so whoever left is dropped, and when this server dies without saying
     // goodbye the list is what the players get back as saves (master: gardn.crash_backups).
     void backup(std::vector<BackupPlayer> const &);
-    // the chat command /summon: is `given` the SUMMON_PASSWORD of the server's .env?
-    // (false when that is not set, so the command stays off)
-    bool summon_password_ok(std::string const &given);
 }

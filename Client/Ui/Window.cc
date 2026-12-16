@@ -13,12 +13,13 @@ using namespace Ui;
 Window::Window() : Container({}) {}
 
 void Window::render(Renderer &ctx) {
-    width = Ui::window_width;
-    height = Ui::window_height;
+    width = Ui::window_width - 2 * Ui::safe_x;
+    height = Ui::window_height - 2 * Ui::safe_y;
     refactor();
     RenderContext context(&ctx);
     ctx.reset_transform();
-    ctx.translate(width / 2, height / 2);
+    // the centre of the screen, not of the (smaller) area the interface is laid out in
+    ctx.translate(Ui::window_width / 2, Ui::window_height / 2);
     Element::render(ctx);
 }
 

@@ -217,15 +217,25 @@ static void tick_hornet_aggro(Simulation *sim, Entity &ent) {
         Vector v(target.get_x() - ent.get_x(), target.get_y() - ent.get_y());
         _focus_lose_clause(ent, v);
         float dist = v.magnitude();
-        if (dist > 300) {
+        bool const boss = ent.get_boss() != 0;
+        // the boss keeps its distance (counted from its edge: it is big): it closes in until
+        // BOSS_HORNET_DISTANCE is left and backs off when the target gets nearer than that
+        float const stay = boss ? ent.get_radius() + BOSS_HORNET_DISTANCE : 300;
+        if (dist > stay) {
             v.set_magnitude(PLAYER_ACCELERATION * 0.975);
             ent.acceleration = v;
+        } else if (boss && dist < ent.get_radius() + BOSS_HORNET_DISTANCE * BOSS_HORNET_BACKOFF) {
+            v.set_magnitude(-PLAYER_ACCELERATION * 0.975);
+            ent.acceleration = v;
+            // (it keeps facing its target)
+            v *= -1;
         } else {
             ent.acceleration.set(0,0);
         }
         ent.set_angle(v.angle());
         ++ent.ai_shooting_tick;
-        if (ent.ai_shooting_tick >= 1.5 * TPS && dist < 1000) {
+        // (the boss shoots with its ability, Process/Boss.cc: bigger missiles)
+        if (!boss && ent.ai_shooting_tick >= 1.5 * TPS && dist < 1000) {
             ent.ai_shooting_tick = 0;
 
             Entity &missile = alloc_petal(sim, PetalID::kMissile, ent);
@@ -469,6 +479,35 @@ void tick_ai_behavior(Simulation *sim, Entity &ent) {
                 ent.target = parent.id;
         }
     }
+    // a boss forgets the players that are gone (dead, or far away) and calms down when it has none left
+    if (ent.get_boss() && !ent.boss_aggro.empty()) {
+        float const forget = 3 * ent.detection_radius;
+        std::erase_if(ent.boss_aggro, [&](EntityID const id) {
+            if (!sim->ent_alive(id)) return true;
+            Entity const &player = sim->get_ent(id);
+            return Vector(player.get_x() - ent.get_x(), player.get_y() - ent.get_y()).magnitude() > forget;
+        });
+        if (ent.boss_aggro.empty()) {
+            ent.boss_provoked = 0;
+            ent.target = NULL_ENTITY;
+        }
+    }
+    // a boss that nobody hit yet only wanders (or stays, if it does not move) and uses no ability:
+    // it fights the players that hit it (boss_provoked, boss_aggro, set in inflict_damage)
+    if (ent.get_boss() && !ent.boss_provoked) {
+        ent.target = NULL_ENTITY;
+        if (!MOB_DATA[ent.get_mob_id()].attributes.stationary) tick_default_passive(sim, ent);
+        if (ent.get_x() - ent.get_radius() <= 0 && angle_within(ent.get_angle(), M_PI, M_PI / 2))
+            ent.set_angle(M_PI - ent.get_angle());
+        if (ent.get_x() + ent.get_radius() >= ARENA_WIDTH && angle_within(ent.get_angle(), 0, M_PI / 2))
+            ent.set_angle(M_PI - ent.get_angle());
+        if (ent.get_y() - ent.get_radius() <= 0 && angle_within(ent.get_angle(), 3 * M_PI / 2, M_PI / 2))
+            ent.set_angle(0 - ent.get_angle());
+        if (ent.get_y() + ent.get_radius() >= ARENA_HEIGHT && angle_within(ent.get_angle(), M_PI / 2, M_PI / 2))
+            ent.set_angle(0 - ent.get_angle());
+        ++ent.ai_tick;
+        return;
+    }
     switch(ent.get_mob_id()) {
         case MobID::kBabyAnt:            
         case MobID::kLadybug:
@@ -559,6 +598,8 @@ void tick_ai_behavior(Simulation *sim, Entity &ent) {
                     BitMath::set(mob.flags, EntityFlags::kHasCulling);
                 }, boss_burrow);
                 child.target = ent.target;
+                child.boss_provoked = 1;
+                child.boss_aggro = ent.boss_aggro;
                 --ent.pending_spawn_count;
             } else sim->request_delete(ent.id);
             break;

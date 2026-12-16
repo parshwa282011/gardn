@@ -83,15 +83,17 @@ void Minimap::on_render(Renderer &ctx) {
     // the mobs an observer follows: a dot of the color of the mob
     Game::simulation.for_each<kDot>([&](Simulation *sim, Entity const &ent){
         if (ent.get_tracked_mob() == 0) return;
-        uint32_t color = mob_track_color(ent.get_tracked_mob() - 1);
+        // (a boss: a bigger dot with a red ring)
+        bool const boss = (ent.get_tracked_mob() & TRACKED_BOSS_BIT) != 0;
+        uint32_t color = mob_track_color((ent.get_tracked_mob() & ~TRACKED_BOSS_BIT) - 1);
         RenderContext c(&ctx);
         ctx.translate(ent.get_x(), ent.get_y());
         ctx.set_global_alpha(1 - ent.deletion_animation);
         ctx.set_fill(color);
-        ctx.set_stroke(0xff222222);
-        ctx.set_line_width(dot_line);
+        ctx.set_stroke(boss ? 0xffff3333 : 0xff222222);
+        ctx.set_line_width(boss ? dot_line * 1.6f : dot_line);
         ctx.begin_path();
-        ctx.arc(0, 0, dot * 0.8);
+        ctx.arc(0, 0, boss ? dot * 1.3f : dot * 0.8f);
         ctx.fill();
         ctx.stroke();
     });
