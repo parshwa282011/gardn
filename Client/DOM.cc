@@ -188,7 +188,10 @@ void DOM::fetch_high_scores() {
             window["gardnScoresBusy"] = true;
             // the master is api-game.<domain> when the game is on game.<domain> (like the
             // leaderboard page does it)
-            const base = /^game\\./.test(location.hostname)
+            // (a test site is told where the real master is, by its page)
+            const base = window["gardnApi"]
+                ? window["gardnApi"]
+                : /^game\\./.test(location.hostname)
                 ? location.protocol + "//" + location.host.replace(/^game\\./, "api-game.")
                 : location.protocol + "//" + location.hostname + ":55554";
             fetch(base + "/leaderboard?game=gardn", { headers: { accept: "application/json" }, cache: "no-store" })

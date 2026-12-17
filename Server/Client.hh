@@ -34,6 +34,10 @@ public:
     // same flag Parteria uses): it is what opens the dev menu in every game mode. The dev password
     // typed in the browser only gives the dev skin (a looks-only easter egg).
     uint8_t dev_account = 0;
+    // a developer gave this player developer tools for as long as they stay on this server: only
+    // here, in memory (nothing is told to the master, it ends with the connection). Then dev_account
+    // is 1 as well, so everything that asks for a developer works, and the camera says 2
+    uint8_t temp_dev = 0;
     uint8_t dev_skin = 0;       // the dev skin is on (a developer can switch it in the menu)
     uint8_t dev_skin_chosen = 0; // a developer already picked: the password is not looked at again
     // once a developer used the tools in a real mode this connection's progress is never saved,
@@ -70,6 +74,12 @@ public:
     void spawn(std::string const &name, uint8_t skin, struct PlayerProgress const *progress);
     // a developer with the skin on: the tools of the dev menu work in every game mode
     bool dev_active() const { return dev_account && dev_skin; }
+    // a developer account for real, not a temporary one: only these give and take temporary tools
+    bool dev_real() const { return dev_account && !temp_dev; }
+    // gives (1) or takes back (0) temporary developer tools; nothing for a real developer
+    void set_temp_dev(uint8_t on);
+    // tells a real developer who is in the arena (Clientbound::kDevPlayers)
+    void send_dev_players();
     // the dev skin on / off, on the camera and the flower
     void set_dev_skin(uint8_t on);
     // copies the developer state to the camera (the menu shows it): after a new camera or a change

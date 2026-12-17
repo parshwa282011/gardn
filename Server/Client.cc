@@ -372,8 +372,26 @@ void Client::on_message(WebSocket *ws, std::string_view message, uint64_t code) 
                     client->sync_dev_state();
                     break;
                 }
+                case DevCommandID::kListPlayers:
+                    client->send_dev_players();
+                    break;
+                case DevCommandID::kSetTempDev: {
+                    if (client->check_invalid(validator.validate_uint32() && validator.validate_uint8())) return;
+                    uint32_t const target = reader.read<uint32_t>();
+                    uint8_t const on = reader.read<uint8_t>();
+                    // real developers only, and only for the players of their own arena: a temporary
+                    // developer cannot give or take it, and a real developer cannot be changed
+                    if (!client->dev_real()) break;
+                    for (Client *other : client->game->client_list())
+                        if (other->serial == target && other != client) {
+                            other->set_temp_dev(on);
+                            break;
+                        }
+                    break;
+                }
                 case DevCommandID::kRestore: {
-                    if (!client->dev_active()) break;
+                    // (it writes saves to the master: real developers only)
+                    if (!client->dev_active() || !client->dev_real()) break;
                     if (client->check_invalid(validator.validate_string(MAX_UUID_LENGTH))) return;
                     std::string uuid, list;
                     reader.read<std::string>(uuid);
@@ -588,6 +606,7 @@ void Client::on_account(uint8_t status, std::vector<PlayerProgress> &saves, bool
     if (status != 1) { disconnect(CloseReason::kUnauthorized, "Not Logged In"); return; }
     verified = 1;
     dev_account = is_dev;
+    temp_dev = 0;
     // the list is only passed on: the camera gets one entity per save and this
     // server holds on to nothing else
     init(pending_recovery_id, pending_gamemode, saves);
@@ -619,10 +638,49 @@ void Client::set_dev_skin(uint8_t on) {
     std::cout << "dev skin " << (on ? "on" : "off") << " for " << (account_uuid.empty() ? "?" : account_uuid) << '\n';
 }
 
+void Client::set_temp_dev(uint8_t on) {
+    on = on ? 1 : 0;
+    if (dev_real() || temp_dev == on) return;
+    temp_dev = on;
+    dev_account = on;
+    // taken back: the skin goes with it
+    if (!on) {
+        dev_skin_chosen = 0;
+        if (dev_skin) set_dev_skin(0);
+    }
+    sync_dev_state();
+    std::cout << "temporary dev " << (on ? "given to " : "taken from ") << "#" << serial << '\n';
+}
+
+void Client::send_dev_players() {
+    if (game == nullptr || !dev_real()) return;
+    Simulation *simulation = &game->simulation;
+    Writer writer(Server::OUTGOING_PACKET);
+    writer.write<uint8_t>(Clientbound::kDevPlayers);
+    uint16_t const count = (uint16_t) std::min<size_t>(game->client_list().size(), 60);
+    writer.write<uint16_t>(count);
+    uint16_t written = 0;
+    for (Client *other : game->client_list()) {
+        if (written++ >= count) break;
+        std::string name = "(not playing)";
+        if (simulation->ent_exists(other->camera)) {
+            EntityID const player_id = simulation->get_ent(other->camera).get_player();
+            if (simulation->ent_alive(player_id)) {
+                name = simulation->get_ent(player_id).get_name();
+                if (name.empty()) name = "Unnamed";
+            }
+        }
+        writer.write<uint32_t>(other->serial);
+        writer.write<std::string>(name.substr(0, 40));
+        writer.write<uint8_t>((other == this ? 1 : 0) | (other->dev_real() ? 2 : 0) | (other->temp_dev ? 4 : 0));
+    }
+    send_packet(writer.packet, writer.at - writer.packet);
+}
+
 void Client::sync_dev_state() {
     if (game == nullptr || !game->simulation.ent_exists(camera)) return;
     Entity &cam = game->simulation.get_ent(camera);
-    cam.set_dev_account(dev_account);
+    cam.set_dev_account(dev_account ? (temp_dev ? 2 : 1) : 0);
     // what only a developer with the skin on may have: nobody else's flower drops anything special
     bool const active = dev_active();
     cam.set_dev_drop_mode(active ? dev_drop_mode : DevDrop::kNormal);

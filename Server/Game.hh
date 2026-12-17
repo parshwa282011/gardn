@@ -37,6 +37,8 @@ public:
     uint8_t gamemode;
     GameInstance(uint8_t);
     uint8_t mode() const { return gamemode; }
+    // the connections in this world (the developer menu's Players tab)
+    std::set<Client *> const &client_list() const { return clients; }
     uint32_t idle_ticks() const { return empty_ticks; }
     // is anybody in it besides `client`?
     bool has_others(Client const *client) const;

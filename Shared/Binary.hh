@@ -11,7 +11,10 @@ enum Clientbound {
     kClientUpdate,
     kVoiceRelay,
     // TDM / sandbox cannot be opened: u8 the mode asked for, u8 the one that is on
-    kWorldBusy
+    kWorldBusy,
+    // the players of the developer's arena (answer to DevCommandID::kListPlayers): u16 count, then
+    // for each u32 id, string name, u8 flags (1 you, 2 a developer account, 4 temporary developer)
+    kDevPlayers
 };
 
 enum Serverbound {
@@ -48,7 +51,10 @@ namespace DevCommandID {
         kSquadLeave,      // no argument: back to the normal group (FFA)
         kToggleSkin,      // no argument: the dev skin on / off (developers only)
         kSetDrops,        // uint8 mode (DevDrop), uint8 petal id, uint8 count 1 - 3
-        kRestore          // string account uuid, string petal ids, uint8 level (0: from the petals)
+        kRestore,         // string account uuid, string petal ids, uint8 level (0: from the petals)
+        kListPlayers,     // no argument: the server answers with Clientbound::kDevPlayers (real developers only)
+        kSetTempDev       // uint32 player id (from that list), uint8 1 give / 0 take back temporary developer
+                          // tools: kept in this server's memory only, until the player leaves (real developers only)
     };
 }
 

@@ -83,7 +83,16 @@ namespace Game {
     extern uint8_t gamemode;
     // the developer menu (the \ key: the sandbox, and every mode for a developer account)
     extern uint8_t show_dev_menu;
-    extern uint8_t dev_tab; // 0 petals, 1 mobs, 2 squads, 3 drops, 4 restore
+    extern uint8_t dev_tab; // 0 petals, 1 mobs, 2 squads, 3 drops, 4 restore, 5 players
+    // the Players tab (real developers): who is in the arena, as the server last said it
+    // (Clientbound::kDevPlayers). flags: 1 you, 2 a developer account, 4 temporary developer
+    struct DevPlayer {
+        uint32_t id;
+        std::string name;
+        uint8_t flags;
+    };
+    extern std::vector<DevPlayer> dev_players;
+    extern double dev_players_asked; // timestamp of the last request
     // the Boss switch of the mobs tab: the mobs the menu spawns are bosses
     extern uint8_t dev_boss_spawn;
     extern std::string dev_level_text;
@@ -99,6 +108,9 @@ namespace Game {
     // every game mode. dev_tools_open: the playground tools work now (the sandbox, or a developer
     // with the dev skin on). false until the camera is there
     bool dev_account();
+    // a developer account for real (the camera says 1), as opposed to a temporary developer (2),
+    // who was given the tools by one until they leave
+    bool dev_real();
     bool dev_skin_on();
     bool dev_tools_open();
     // proximity voice chat: what the player asked for (VoiceState: off, mic open, talking)
@@ -144,6 +156,8 @@ namespace Game {
     void send_dev_squad_join(std::string const &);
     void send_dev_squad_leave();
     void send_dev_toggle_skin();
+    void send_dev_list_players();
+    void send_dev_set_temp_dev(uint32_t id, bool on);
     // what the flower drops when it dies: DevDrop mode, the petal to drop, how many (1 - 3)
     void send_dev_drops(uint8_t mode, uint8_t petal, uint8_t count);
     void send_dev_restore(std::string const &uuid, std::string const &petal_ids, uint8_t level);

@@ -49,6 +49,20 @@ void Game::on_message(uint8_t *ptr, uint32_t len) {
                 " can't start while " + name(on) + " is in use. Please use FFA or " + name(on) + ".");
             break;
         }
+        case Clientbound::kDevPlayers: {
+            // who is in the arena (the Players tab of the developer menu)
+            uint16_t const count = reader.read<uint16_t>();
+            std::vector<Game::DevPlayer> list;
+            for (uint16_t i = 0; i < count && i < 60; ++i) {
+                Game::DevPlayer p;
+                p.id = reader.read<uint32_t>();
+                reader.read<std::string>(p.name);
+                p.flags = reader.read<uint8_t>();
+                list.push_back(p);
+            }
+            Game::dev_players = list;
+            break;
+        }
         case Clientbound::kVoiceRelay: {
             // a piece of the handshake of a nearby player's voice connection
             uint32_t from = reader.read<uint32_t>();
@@ -207,6 +221,18 @@ void Game::send_dev_squad_join(std::string const &code) {
 }
 
 void Game::send_dev_toggle_skin() { send_dev(DevCommandID::kToggleSkin, 0, false); }
+void Game::send_dev_list_players() { send_dev(DevCommandID::kListPlayers, 0, false); }
+void Game::send_dev_set_temp_dev(uint32_t id, bool on) {
+    if (!Game::alive()) return;
+    Writer writer(static_cast<uint8_t *>(OUTGOING_PACKET));
+    writer.write<uint8_t>(Serverbound::kDevCommand);
+    writer.write<uint8_t>(DevCommandID::kSetTempDev);
+    writer.write<uint32_t>(id);
+    writer.write<uint8_t>(on ? 1 : 0);
+    Game::socket.send(writer.packet, writer.at - writer.packet);
+    // (ask again soon: the list shows what was done)
+    Game::dev_players_asked = 0;
+}
 void Game::send_dev_drops(uint8_t mode, uint8_t petal, uint8_t count) {
     if (!Game::alive()) return;
     Writer writer(static_cast<uint8_t *>(OUTGOING_PACKET));

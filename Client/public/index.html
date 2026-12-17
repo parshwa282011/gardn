@@ -91,6 +91,9 @@
             // site that hands a test login over. Empty on the real site
             const testLogin = '';
             if (testLogin) window['gardnTestLogin'] = testLogin;
+            // a test site reads the high scores from the real master (test-server.sh sets it)
+            const testApi = '';
+            if (testApi) window['gardnApi'] = testApi;
             const find = (key) => {
                 const m = new RegExp('[#&]' + key + '=([^&]*)').exec(window.location.hash || '');
                 if (!m) return '';

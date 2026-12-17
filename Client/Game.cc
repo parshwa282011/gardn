@@ -77,6 +77,8 @@ namespace Game {
 
     uint8_t show_dev_menu = 0;
     uint8_t dev_tab = 0;
+    std::vector<DevPlayer> dev_players;
+    double dev_players_asked = 0;
     uint8_t dev_boss_spawn = 0;
     std::string dev_level_text;
     std::string dev_score_text;
@@ -311,6 +313,7 @@ void Game::reset() {
     respawn_level = 1;
     loadout_count = 5;
     show_dev_menu = 0;
+    dev_players.clear();
     show_auto_delete_menu = 0;
     // (the count the next server sends is where its announcements start)
     boss_alert_seen = UINT32_MAX;
@@ -322,6 +325,10 @@ void Game::reset() {
 
 bool Game::dev_account() {
     return simulation_ready && simulation.ent_exists(camera_id) && simulation.get_ent(camera_id).get_dev_account() != 0;
+}
+
+bool Game::dev_real() {
+    return simulation_ready && simulation.ent_exists(camera_id) && simulation.get_ent(camera_id).get_dev_account() == 1;
 }
 
 // a developer account with the dev skin on: the camera has the skin of its player
@@ -724,6 +731,21 @@ void Game::tick(double time) {
             }
             DOM::voice_update(mine, peers);
         }
+    }
+    // a developer gave this player temporary developer tools, or took them back
+    static uint8_t seen_dev_value = 0;
+    if (simulation_ready && simulation.ent_exists(camera_id)) {
+        uint8_t const now_value = simulation.get_ent(camera_id).get_dev_account();
+        if (now_value != seen_dev_value) {
+            if (now_value == 2) show_notice("A developer gave you temporary developer tools, until you leave. Press \\ for the menu.");
+            else if (now_value == 0 && seen_dev_value == 2) show_notice("Your temporary developer tools were taken back.");
+            seen_dev_value = now_value;
+        }
+    }
+    // the Players tab asks the server who is there, now and then while it is open
+    if (show_dev_menu && dev_tab == 5 && dev_real() && timestamp - dev_players_asked > 1500) {
+        dev_players_asked = timestamp;
+        send_dev_list_players();
     }
     // the developer menu (\ opens and closes it, ESC closes it): in the sandbox, for everybody
     // in it, and in every game mode for a developer account. Not while typing in a text field

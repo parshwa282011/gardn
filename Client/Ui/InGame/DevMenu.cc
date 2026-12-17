@@ -34,8 +34,11 @@ static bool in_sandbox() { return Game::simulation.arena_info.gamemode == Gamemo
 static bool tools_open() { return Game::dev_tools_open(); }
 static bool skin_on() { return Game::dev_skin_on(); }
 // the tab that is open (a tab that is not there now counts as the first)
+static bool real_dev() { return Game::dev_real(); }
 static uint8_t tab_now() {
     uint8_t tab = Game::dev_tab;
+    // the Players tab: for developer accounts only, not for a temporary developer
+    if (tab == 5) return real_dev() ? 5 : 0;
     if (tab == 2 && !in_sandbox()) return 0;
     if (tab >= 3 && !skin_on()) return 0;
     return tab;
@@ -249,8 +252,58 @@ static Element *make_tab_buttons() {
                 [](){ return tab_now() == 4; },
                 { .fill = 0xffd1a43a, .line_width = 3, .round_radius = 3 }
             )
-        }, 0, 4, { .should_render = skin_on })
+        }, 0, 4, { .should_render = skin_on }),
+        // (a real developer gives temporary developer tools to the players of the arena here)
+        new Ui::Button(206, 28,
+            new Ui::StaticText(14, "Players"),
+            [](Element *, uint8_t e){ if (e == Ui::kClick) { Game::dev_tab = 5; Game::dev_players_asked = 0; } },
+            [](){ return tab_now() == 5; },
+            { .fill = 0xff3aa99f, .line_width = 3, .round_radius = 3, .should_render = real_dev }
+        )
     }, 0, 4, {});
+}
+
+// ---- the Players tab: who is in the arena, and a button to give or take back temporary developer
+// tools (the server only lets real developers, and keeps it in its memory until the player leaves)
+#define DEV_PLAYER_ROWS 10
+static bool player_row_there(int i) { return i < (int) Game::dev_players.size(); }
+static Element *make_players_panel() {
+    std::vector<Element *> rows;
+    for (int i = 0; i < DEV_PLAYER_ROWS; ++i) {
+        rows.push_back(new Ui::HContainer({
+            new Ui::DynamicText(13, [i](){
+                if (!player_row_there(i)) return std::string{};
+                Game::DevPlayer const &p = Game::dev_players[i];
+                std::string name = p.name.substr(0, 14);
+                if (p.flags & 1) name += " (you)";
+                else if (p.flags & 2) name += " [dev]";
+                else if (p.flags & 4) name += " [temp]";
+                return name;
+            }, { .fill = 0xffffffff, .h_justify = Style::Left }),
+            new Ui::Button(82, 24,
+                new Ui::DynamicText(12, [i](){
+                    return std::string{player_row_there(i) && (Game::dev_players[i].flags & 4) ? "Take back" : "Give dev"};
+                }),
+                [i](Element *, uint8_t e){
+                    if (e != Ui::kClick || !player_row_there(i)) return;
+                    Game::DevPlayer const &p = Game::dev_players[i];
+                    Game::send_dev_set_temp_dev(p.id, !(p.flags & 4));
+                },
+                nullptr,
+                { .fill = 0xff3aa99f, .line_width = 3, .round_radius = 3,
+                  // not for yourself, nor for a developer for real
+                  .should_render = [i](){ return player_row_there(i) && !(Game::dev_players[i].flags & 3); } }
+            )
+        }, 6, 4, { .should_render = [i](){ return player_row_there(i); } }));
+    }
+    return new Ui::VContainer({
+        new Ui::StaticText(13, "Give temporary developer tools:"),
+        new Ui::StaticText(11, "only on this server, gone when they leave"),
+        new Ui::VContainer(rows, 2, 3, {}),
+        new Ui::DynamicText(11, [](){
+            return std::string{Game::dev_players.empty() ? "(asking the server...)" : ""};
+        })
+    }, 0, 4, { .should_render = [](){ return real_dev() && tab_now() == 5; } });
 }
 
 // the squad the player is in, as the camera says it (empty: the normal group)
@@ -450,6 +503,7 @@ Element *Ui::make_dev_menu() {
         make_list(2),
         make_squad_panel(),
         make_restore_panel(),
+        make_players_panel(),
         new Ui::Button(206, 28,
             new Ui::StaticText(14, "Reload all petals"),
             [](Element *, uint8_t e){ if (e == Ui::kClick) Game::send_dev_reload_petals(); },
