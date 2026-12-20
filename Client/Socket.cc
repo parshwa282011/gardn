@@ -6,6 +6,7 @@
 #include <Shared/Config.hh>
 
 #include <cstring>
+#include <format>
 #include <iostream>
 
 #include <emscripten.h>
@@ -51,9 +52,11 @@ extern "C" {
             w.write<uint64_t>(Game::recovery_id);
             w.write<uint8_t>(Game::gamemode);
             std::string uuid = local_storage("uuid");
+            std::string plp = local_storage("PL-P");
             Game::has_login = !uuid.empty();
+            Game::is_guest = uuid.rfind("00000000-", 0) == 0 && plp.rfind("guest:", 0) == 0;
             w.write<std::string>(uuid);
-            w.write<std::string>(local_storage("PL-P"));
+            w.write<std::string>(plp);
             Game::socket.ready = 1; //force send
             Game::socket.send(w.packet, w.at - w.packet);
             Game::socket.ready = 0;

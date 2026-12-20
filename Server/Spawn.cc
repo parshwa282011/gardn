@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <ctime>
 
 Entity &alloc_drop(Simulation *sim, PetalID::T drop_id) {
     DEBUG_ONLY(assert(drop_id < PetalID::kNumPetals);)
@@ -30,14 +32,14 @@ Entity &alloc_drop(Simulation *sim, PetalID::T drop_id) {
     return drop;
 }
 
-// (the Boulder and the Mountain are not bosses)
+// (the Boulder and the Mountain are not bosses, and the boss Rock was taken out)
 bool mob_can_be_boss(MobID::T id) {
-    return id < MobID::kNumMobs && id != MobID::kBoulder && id != MobID::kMountain;
+    return id < MobID::kNumMobs && id != MobID::kBoulder && id != MobID::kMountain && id != MobID::kRock;
 }
 
 bool mob_is_natural_boss(MobID::T id) {
     switch (id) {
-        case MobID::kRock: case MobID::kHornet: case MobID::kSpider:
+        case MobID::kHornet: case MobID::kSpider:
             return true;
         default:
             return false;

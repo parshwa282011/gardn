@@ -367,9 +367,25 @@ EM_JS(void, master_init_js, (), {
         };
         if (M.readonly)
             console.log("MASTER_READONLY: progress is not saved to the accounts");
+        /* the 3 highest of a list of scores, highest first */
+        M.top3 = function(list) { return list.slice().sort(function(a, b) { return b - a; }).slice(0, 3); };
+        /* Guests (the page made up the login, see public/index.html): their saves stay in
+           this process only, and are dropped 30 minutes after the guest left. The master
+           and the leaderboards never hear of them */
+        M.guests = new Map(); /* uuid -> { secret, saves: Map(id -> save), ws, left } */
+        M.isGuest = function(uuid) { return /^00000000-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(uuid); };
+        setInterval(function() {
+            const now = Date.now();
+            M.guests.forEach(function(g, uuid) {
+                if (Module.ws_connections[g.ws]) g.left = now;
+                else if (now - g.left > 30 * 60000) M.guests.delete(uuid);
+            });
+        }, 60000).unref();
         M.entry = function(uuid) {
+            /* kills and scores of a guest go nowhere */
+            if (M.isGuest(uuid)) return { add: new Map(), remove: new Set(), tries: 0, kills: 0, best: 0, deaths: [] };
             let e = M.pending.get(uuid);
-            if (!e) { e = { add: new Map(), remove: new Set(), tries: 0, kills: 0, best: 0 }; M.pending.set(uuid, e); }
+            if (!e) { e = { add: new Map(), remove: new Set(), tries: 0, kills: 0, best: 0, deaths: [] }; M.pending.set(uuid, e); }
             return e;
         };
         /* put changes back after a failed send (newer changes win) */
@@ -382,6 +398,7 @@ EM_JS(void, master_init_js, (), {
             cur.tries = Math.max(cur.tries, old.tries);
             cur.kills += old.kills;
             cur.best = Math.max(cur.best, old.best);
+            cur.deaths = M.top3(cur.deaths.concat(old.deaths || []));
             old.add.forEach(function(save, id) {
                 if (!cur.remove.has(id) && !cur.add.has(id)) cur.add.set(id, save);
             });
@@ -408,6 +425,8 @@ EM_JS(void, master_init_js, (), {
                     if (t[1].kills) c["kills"] = t[1].kills;
                     /* the highest score a flower of the account died with since the last report */
                     if (t[1].best) c["best_seen"] = t[1].best;
+                    /* the 3 highest of them, for the "Top scores" leaderboard */
+                    if (t[1].deaths.length) c["death_scores"] = t[1].deaths;
                     if (t[1].add.size || t[1].remove.size) c["mythic_ids"] = M.mythic;
                     return c;
                 });
@@ -426,6 +445,11 @@ EM_JS(void, master_init_js, (), {
         };
         /* a new progress save goes to the master at once; it stays here only if that fails */
         M.save = function(uuid, save) {
+            if (M.isGuest(uuid)) {
+                const g = M.guests.get(uuid);
+                if (g) g.saves.set(save["save_id"], save);
+                return Promise.resolve();
+            }
             const e = M.entry(uuid);
             e.remove.delete(save["save_id"]);
             e.add.set(save["save_id"], save);
@@ -435,6 +459,12 @@ EM_JS(void, master_init_js, (), {
         M.take = async function(wsId, uuid, id) {
             let status = 3, save = null;
             try {
+                if (M.isGuest(uuid)) {
+                    const g = M.guests.get(uuid);
+                    save = (g && g.saves.get(id)) || null;
+                    status = save ? 1 : 4;
+                    if (save) g.saves.delete(id);
+                } else {
                 await M.flush(uuid); /* a save made a moment ago has to be there */
                 if (M.readonly) {
                     const o = M.overlay(uuid);
@@ -445,6 +475,7 @@ EM_JS(void, master_init_js, (), {
                     const r = await M.call("/srv/gardn/take", { "uuid": uuid, "save_id": id, "mythic_ids": M.mythic });
                     if (r[0] === 200 && r[1]["ok"]) { status = 1; save = r[1]["save"]; }
                     else if (r[0] === 404) status = 4;
+                }
                 }
             } catch (e) { console.log("master unreachable:", e.message); }
             if (status === 1 && !Module.ws_connections[wsId]) {
@@ -465,7 +496,18 @@ EM_JS(void, master_init_js, (), {
         };
         M.load = async function(wsId, uuid, plp) {
             let status = 3, saves = [], isDev = false;
-            try {
+            if (M.isGuest(uuid)) {
+                let g = M.guests.get(uuid);
+                if (!/^guest:[0-9a-f]{48}$/.test(plp) || (g && g.secret !== plp)) status = 4;
+                else if (!g && M.guests.size >= 5000) status = 3;
+                else {
+                    if (!g) { g = { secret: plp, saves: new Map(), ws: wsId, left: Date.now() }; M.guests.set(uuid, g); }
+                    g.ws = wsId;
+                    g.left = Date.now();
+                    status = 1;
+                    saves = Array.from(g.saves.values());
+                }
+            } else try {
                 await M.flush(uuid); /* unflushed saves of this account must be visible */
                 const r = await M.call("/srv/gardn/load", { "uuid": uuid, "pl_p": plp });
                 const st = r[0], j = r[1];
@@ -474,7 +516,7 @@ EM_JS(void, master_init_js, (), {
                 else if (st === 401) status = 4;
                 else status = 3; /* 403 = our own secret is wrong, 5xx = master trouble */
             } catch (e) { console.log("master unreachable:", e.message); }
-            if (status === 1 && M.readonly) {
+            if (status === 1 && M.readonly && !M.isGuest(uuid)) {
                 const o = M.overlay(uuid);
                 saves.forEach(function(s) { o.seen.set(String(s["save_id"] || ""), s); });
                 saves = saves.filter(function(s) {
@@ -539,6 +581,7 @@ void Master::add_death_score(std::string const &uuid, uint32_t score) {
     EM_ASM({
         const e = Module.master.entry(UTF8ToString($0));
         if ($1 > e.best) e.best = $1;
+        e.deaths = Module.master.top3(e.deaths.concat([$1]));
     }, uuid.c_str(), score);
 }
 
@@ -553,6 +596,8 @@ void Master::backup(std::vector<BackupPlayer> const &players) {
     bool first = true;
     for (BackupPlayer const &p : players) {
         if (p.uuid.find_first_of("\"\\") != std::string::npos) continue;
+        // a guest's flower is not kept (the master knows no guests)
+        if (p.uuid.rfind("00000000-", 0) == 0) continue;
         if (!first) json += ",";
         first = false;
         json += "{\"uuid\":\"" + p.uuid + "\",\"score\":" + std::to_string(p.score) + ",\"loadout\":[";

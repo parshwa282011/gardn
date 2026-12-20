@@ -23,15 +23,22 @@ namespace Game {
     extern EntityID player_id;
     extern std::string nickname;
     extern std::string dev_password;
+    // a developer account picks dev mode on the title screen, before spawning (like Parteria):
+    // it is sent with the spawn and cannot change while the flower lives. Kept in localStorage
+    extern uint8_t dev_wanted;
+    void set_dev_wanted(uint8_t);
     extern std::string disconnect_message;
     // the best scores shown on the main menu, one line each (see DOM::fetch_high_scores)
     extern std::vector<std::string> high_scores;
     // the page found a login (uuid) to show the server; saves need one
     extern uint8_t has_login;
+    // the login is one the page made up for this tab (public/index.html): saves last
+    // until the tab closes, and the player is told so after each one
+    extern uint8_t is_guest;
     // a line shown for a few seconds in the game, and until when (Game::timestamp)
     extern std::string notice;
     extern double notice_until;
-    void show_notice(std::string const &);
+    void show_notice(std::string const &, double ms = 5000);
     // /gardn/#iconsheet: the game draws its icons for the web pages instead of playing
     bool icon_sheet_mode();
     void render_icon_sheet();

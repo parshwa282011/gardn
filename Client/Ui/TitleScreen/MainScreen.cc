@@ -67,6 +67,17 @@ Element *Ui::make_title_input_box() {
                                 [](){ return Game::gamemode == Gamemode::kSandbox; },
                                 { .fill = 0xff9d7bf0, .line_width = 5, .round_radius = 3 }
                             ),
+                            // developer accounts: dev mode is picked here, before spawning, and
+                            // stays as it is until the flower dies (nothing of it is saved)
+                            new Ui::Button(110, 30,
+                                new Ui::DynamicText(16, [](){ return std::string{Game::dev_wanted ? "Dev: ON" : "Dev: OFF"}; }),
+                                [](Element *elt, uint8_t e){
+                                    if (e == Ui::kClick) Game::set_dev_wanted(!Game::dev_wanted);
+                                },
+                                [](){ return Game::dev_wanted != 0; },
+                                { .fill = 0xff666666, .line_width = 5, .round_radius = 3,
+                                  .should_render = [](){ return Game::dev_account(); } }
+                            ),
                         }, 0, 10),
                         new Ui::StaticText(14, "(or press ENTER to spawn)"),
                         15, 0
@@ -88,11 +99,20 @@ Element *Ui::make_title_input_box() {
         ),
         new Ui::Element(0,20),
         new Ui::StaticText(16, "open-source florr.io pvp clone"),
-        // saves belong to an account, the page found none (see Socket.cc)
-        new Ui::StaticText(14, "Not logged in: saves are off. Log in on the Parteria page, then open Gardn from its button.", {
+        // a guest (the page made up a login for this tab, see public/index.html)
+        new Ui::Element(0, 6, { .should_render = [](){ return Game::socket.ready && Game::is_guest; } }),
+        new Ui::StaticText(16, "Playing as a guest: saves only last until this tab closes.", {
             .fill = 0xffffd060,
-            .should_render = [](){ return Game::socket.ready && !Game::has_login; }
+            .should_render = [](){ return Game::socket.ready && Game::is_guest; }
         }),
+        new Ui::Element(0, 4, { .should_render = [](){ return Game::socket.ready && Game::is_guest; } }),
+        new Ui::Button(130, 30,
+            new Ui::StaticText(16, "Log in to save"),
+            [](Element *elt, uint8_t e){ if (e == Ui::kClick) DOM::go_to_login(); },
+            nullptr,
+            { .fill = 0xff1dd129, .line_width = 5, .round_radius = 3,
+              .should_render = [](){ return Game::socket.ready && Game::is_guest && !Game::in_game(); } }
+        ),
     }, 0, 0, { .animate = [](Element *elt, Renderer &ctx){}, .should_render = [](){ return Game::should_render_title_ui(); } });
     return title;
 }
@@ -226,7 +246,17 @@ Element *Ui::make_panel_buttons() {
             [](){ return Ui::panel_open == Panel::kSaves; },
             { .fill = 0xff5a9fdb, .line_width = 5, .round_radius = 3 }
         ),
-        // the pages of this site (scripts/common/edge.js), in a new tab
+        new Ui::ShakeButton(120, 35, 
+            new Ui::StaticText(16, "Update"), 
+            [](Element *elt, uint8_t e){ if (e == Ui::kClick) {
+                DOM::update_client(0);
+            } },
+            nullptr,
+            [](){ return true; },
+            { .fill = 0xff5a9fdb, .line_width = 5, .round_radius = 3, .should_render = [](){ return Game::is_outdated; } }
+        ),
+        // the pages of this site (scripts/common/edge.js), in a new tab, and the
+        // changelog: the last of the row
         new Ui::Button(130, 35, 
             new Ui::StaticText(16, "Leaderboard"), 
             [](Element *elt, uint8_t e){ if (e == Ui::kClick) DOM::open_page("/gardn/leaderboard"); },
@@ -263,15 +293,6 @@ Element *Ui::make_panel_buttons() {
                 }
             },
             { .fill = 0xff5a9fdb, .line_width = 5, .round_radius = 3 }
-        ),
-        new Ui::ShakeButton(120, 35, 
-            new Ui::StaticText(16, "Update"), 
-            [](Element *elt, uint8_t e){ if (e == Ui::kClick) {
-                DOM::update_client(0);
-            } },
-            nullptr,
-            [](){ return true; },
-            { .fill = 0xff5a9fdb, .line_width = 5, .round_radius = 3, .should_render = [](){ return Game::is_outdated; } }
         ),
    }, 10, 10, { .should_render = [](){ return Game::should_render_title_ui(); }, .h_justify = Style::Left, .v_justify = Style::Bottom });
    return elt;

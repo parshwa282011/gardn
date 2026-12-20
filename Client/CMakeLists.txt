@@ -18,7 +18,6 @@ set(SRCS
     Render/RenderMob.cc
     Render/RenderName.cc
     Render/RenderPetal.cc
-    Render/RenderStab.cc
     Render/RenderWeb.cc
     Render/Renderer.cc
     Debug.cc

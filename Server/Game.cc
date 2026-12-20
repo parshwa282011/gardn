@@ -13,6 +13,8 @@
 
 #include <cctype>
 #include <iostream>
+#include <cstdlib>
+#include <ctime>
 
 static void _update_client(Simulation *sim, Client *client) {
     if (client == nullptr) return;

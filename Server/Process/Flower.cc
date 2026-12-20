@@ -7,6 +7,7 @@
 #include <Shared/StaticData.hh>
 
 #include <cmath>
+#include <algorithm>
 
 struct PlayerBuffs {
     float extra_rot = 0;

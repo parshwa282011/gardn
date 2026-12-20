@@ -84,8 +84,6 @@ SINGLE(Flower, face_flags, uint8_t) \
 SINGLE(Flower, sponge_stored, uint32_t) \
 SINGLE(Flower, equip_flags, uint8_t) \
 SINGLE(Flower, voice, uint8_t) \
-SINGLE(Flower, stab_timer, uint8_t) \
-SINGLE(Flower, stab_blast, uint8_t) \
 SINGLE(Flower, leaderboard_pos, uint8_t) \
 SINGLE(Flower, auto_delete_ticks, uint8_t) \
 SINGLE(Flower, auto_delete_petal, PetalID::T) \
@@ -163,10 +161,6 @@ MULTIPLE(Progress, saved_loadout, PetalID::T, 2 * MAX_SLOT_COUNT)
     SINGLE(tracked_target, EntityID, =NULL_ENTITY) \
     SINGLE(tracker_dots, std::vector<EntityID>, ={}) \
     \
-    SINGLE(stab_ticks, game_tick_t, =0) \
-    SINGLE(stab_blast_ticks, game_tick_t, =0) \
-    SINGLE(stab_tnt_fired, uint32_t, =0) \
-    SINGLE(stab_owner, EntityID, =NULL_ENTITY) \
     SINGLE(slow_ticks, game_tick_t, =0) \
     SINGLE(slow_inflict, game_tick_t, =0) \
     SINGLE(immunity_ticks, game_tick_t, =0) \

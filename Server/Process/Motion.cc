@@ -3,6 +3,7 @@
 #include <Shared/Simulation.hh>
 #include <Shared/Entity.hh>
 #include <Shared/StaticData.hh>
+#include <algorithm>
 
 void tick_entity_motion(Simulation *sim, Entity &ent) {
     if (ent.pending_delete) return;

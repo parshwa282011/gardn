@@ -4,6 +4,7 @@
 #include <Client/Game.hh>
 
 #include <format>
+#include <algorithm>
 
 using namespace Ui;
 

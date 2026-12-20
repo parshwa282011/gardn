@@ -123,6 +123,12 @@ void DOM::open_page(char const *url) {
     }, url);
 }
 
+void DOM::go_to_login() {
+    EM_ASM({
+        try { window.location.href = "/login?next=" + encodeURIComponent(window.location.pathname); } catch (e) {}
+    });
+}
+
 void DOM::update_client(float delay) {
     EM_ASM({
         try { delete window.localStorage["version_hash"]; } catch (e) {}
@@ -201,10 +207,13 @@ void DOM::fetch_high_scores() {
                     // others, and these are the names of the JSON of the master)
                     const lines = [];
                     const game = (data["games"] || []).find(g => g["id"] === "gardn");
-                    const board = game && (game["boards"] || []).find(b => b["id"] === "gardn_best_score");
+                    // the "Top scores" board, deaths and saves: a line is "name|score|kind"
+                    // (HighScores.cc)
+                    const board = game && (game["boards"] || []).find(b => b["id"] === "gardn_top_scores");
                     if (board)
-                        for (const e of (board["entries"] || []).slice(0, 5))
-                            lines.push(e["rank"] + ". " + e["name"] + " - " + Math.round(e["score"]));
+                        for (const e of (board["entries"] || []).slice(0, 10))
+                            lines.push(String(e["name"]).split("|").join(" ").split(String.fromCharCode(10)).join(" ") + "|" +
+                                       Math.round(e["score"]) + "|" + (e["kind"] === "save" ? "save" : "death"));
                     window["gardnScores"] = lines.join("\\n");
                 })
                 .catch(() => {})

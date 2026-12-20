@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <cmath>
 
 using namespace Ui;
 
@@ -189,7 +190,7 @@ static Element *make_list(int kind) { // 0 petals, 1 mobs, 2 petals to pick as t
     if (kind != 1) {
         std::vector<PetalID::T> ids;
         for (PetalID::T i = PetalID::kBasic; i < PetalID::kNumPetals; ++i)
-            if (PETAL_DATA[i].rarity != RarityID::kUnique && (i != PetalID::kDevStabOSC || DEV_STAB_OSC_ENABLED)) ids.push_back(i);
+            if (PETAL_DATA[i].rarity != RarityID::kUnique) ids.push_back(i);
         std::sort(ids.begin(), ids.end(), [](PetalID::T a, PetalID::T b){
             if (PETAL_DATA[a].rarity != PETAL_DATA[b].rarity) return PETAL_DATA[a].rarity < PETAL_DATA[b].rarity;
             return strcmp(PETAL_DATA[a].name, PETAL_DATA[b].name) < 0;
@@ -468,17 +469,14 @@ Element *Ui::make_dev_menu() {
     Element *elt = new Ui::VContainer({
         new Ui::StaticText(22, "Developer Menu"),
         // developers: the dev skin decides what the menu can do
-        new Ui::Button(206, 28,
-            new Ui::DynamicText(14, [](){ return std::string{skin_on() ? "Dev skin: ON" : "Dev skin: OFF"}; }),
-            [](Element *, uint8_t e){ if (e == Ui::kClick) Game::send_dev_toggle_skin(); },
-            [](){ return skin_on(); },
-            { .fill = 0xff9d7bf0, .line_width = 3, .round_radius = 3, .should_render = [](){ return Game::dev_account(); } }
-        ),
+        // dev mode is picked on the title screen before spawning; it cannot change in the game
+        new Ui::DynamicText(14, [](){ return std::string{skin_on() ? "Dev mode: ON" : "Dev mode: OFF"}; },
+            { .fill = 0xffffffff, .should_render = [](){ return Game::dev_account(); } }),
         new Ui::DynamicText(11, [](){
-            if (skin_on()) return std::string{"Skin on: every dev tool works"};
-            return std::string{in_sandbox() ? "Skin off: only the sandbox tools" : "Skin off: you play like a normal player"};
+            if (skin_on()) return std::string{"Every dev tool works; nothing of this flower is saved"};
+            return std::string{in_sandbox() ? "Only the sandbox tools" : "You play like a normal player"};
         }, { .fill = 0xffffffff, .should_render = [](){ return Game::dev_account(); } }),
-        new Ui::StaticText(12, "Turn the dev skin on to use the dev tools", {
+        new Ui::StaticText(12, "Turn Dev on on the title screen (before spawning) to use the dev tools", {
             .fill = 0xffffe763,
             .should_render = [](){ return Game::dev_account() && !tools_open(); }
         }),
@@ -567,7 +565,7 @@ Element *Ui::make_dev_button() {
             { .fill = 0xff9d7bf0, .line_width = 5, .round_radius = 5 }
         ),
         new Ui::DynamicText(15, [](){
-            return std::string{Game::dev_skin_on() ? "Developer menu: skin on (\\)" : "Developer menu: skin off (\\)"};
+            return std::string{Game::dev_skin_on() ? "Developer menu: dev on (\\)" : "Developer menu: dev off (\\)"};
         }, { .fill = 0xffffffff, .h_justify = Style::Left })
     }, 10, 10, {
         .should_render = [](){ return Game::alive() && Game::dev_account(); },

@@ -131,8 +131,8 @@ namespace VoiceState {
 
 // Bosses: a mob with the boss tag has BOSS_HEALTH_MULTIPLIER times the health, does
 // BOSS_DAMAGE_MULTIPLIER times the damage and is BOSS_SIZE_MULTIPLIER times as big, and uses the
-// special ability of its kind (Server/Process/Boss.cc). In FFA / TDM only Rocks, Hornets
-// and Spiders come as bosses by themselves (mob_is_natural_boss): a normal one that spawns in a
+// special ability of its kind (Server/Process/Boss.cc). In FFA / TDM only Hornets
+// and Spiders come as bosses by themselves (mob_is_natural_boss; the boss Rock was taken out): a normal one that spawns in a
 // zone with `bosses` (the PvE zone) while there is no natural boss is a boss with
 // BOSS_NATURAL_SPAWN_CHANCE. After a natural boss is killed none come for BOSS_KILL_COOLDOWN_SECONDS;
 // when BOSS_BOOST_AFTER_SECONDS pass after the last kill (or the start of the world) without a
@@ -198,17 +198,6 @@ inline float const BOSS_DIGGER_RADIATION_DAMAGE = 1;
 // of another team inside the circle takes this much, once
 inline float const TANK_EXPLOSION_RADIUS = 90;
 inline float const TANK_EXPLOSION_DAMAGE = 10;
-
-// devStabOSC: the player it hits gets a timer, and when it runs out STAB_TNT_COUNT TNT
-// explode on them (over STAB_BLAST_SECONDS), in a circle that follows them
-inline uint32_t const STAB_COUNTDOWN_SECONDS = 10;
-inline uint32_t const STAB_BLAST_SECONDS = 3;
-inline uint32_t const STAB_TNT_COUNT = 1000;
-inline float const STAB_TNT_DAMAGE = 1;
-inline float const STAB_RADIUS = 260;
-// switched off for now: the dev menu does not give devStabOSC (nor picks it as a drop).
-// Set to true to bring it back
-inline bool const DEV_STAB_OSC_ENABLED = false;
 
 // auto-delete does not take a petal of this rarity or better at once: the flower has to stay
 // on the drop for this long (stepping off it keeps it)
@@ -295,7 +284,6 @@ namespace PetalID {
         kFastest,
         kLegendaryDandelion,
         kClover,
-        kDevStabOSC,
         kNumPetals
     };
 };
@@ -334,8 +322,8 @@ namespace MobID {
         kTank,
         kNumMobs
     };
-    // the mobs whose boss version the mob gallery shows
-    inline bool gallery_boss(T id) { return id == kRock || id == kHornet || id == kSpider; }
+    // the mobs whose boss version the mob gallery shows (the Rock has no boss any more)
+    inline bool gallery_boss(T id) { return id == kHornet || id == kSpider; }
 };
 
 namespace RarityID {

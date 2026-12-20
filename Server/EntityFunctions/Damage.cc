@@ -5,6 +5,7 @@
 #include <Shared/Simulation.hh>
 
 #include <cmath>
+#include <algorithm>
 
 static bool _yggdrasil_revival_clause(Simulation *sim, Entity &player) {
     if (BitMath::at(player.flags, EntityFlags::kZombie)) return false;

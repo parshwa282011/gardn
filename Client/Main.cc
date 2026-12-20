@@ -1,5 +1,7 @@
 #include <Client/Game.hh>
 #include <Client/Setup.hh>
+#include <cstdlib>
+#include <ctime>
 
 int main() {
     srand(std::time(0));

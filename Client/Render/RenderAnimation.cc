@@ -6,6 +6,8 @@
 
 #include <Shared/Entity.hh>
 
+#include <math.h>
+
 void render_animation(Simulation *sim, Renderer &ctx, Entity const &ent) {
     switch (ent.get_anim_type()) {
         case AnimationType::kLightning: {

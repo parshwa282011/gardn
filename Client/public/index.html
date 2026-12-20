@@ -1,6 +1,24 @@
 <!DOCTYPE html>
 <html>
     <head>
+        <meta charset="utf-8">
+        <title>Gardn | Free Multiplayer Flower PvP Game - Parteria</title>
+        <meta name="description" content="Play Gardn free in your browser: a multiplayer flower PvP game with petals, mobs, bosses, FFA, TDM and a sandbox. No download, no login needed.">
+        <meta name="robots" content="index, follow, max-image-preview:large">
+        <meta name="theme-color" content="#1ea761">
+        <link rel="canonical" href="https://game.parshwa.blog/gardn/">
+        <meta property="og:type" content="website">
+        <meta property="og:site_name" content="Parteria">
+        <meta property="og:title" content="Gardn | Free Multiplayer Flower PvP">
+        <meta property="og:description" content="A free multiplayer flower PvP game in your browser. No download, no login needed.">
+        <meta property="og:url" content="https://game.parshwa.blog/gardn/">
+        <meta property="og:image" content="https://game.parshwa.blog/og-image.png">
+        <meta property="og:image:width" content="1200">
+        <meta property="og:image:height" content="630">
+        <meta name="twitter:card" content="summary_large_image">
+        <meta name="twitter:title" content="Gardn | Free Multiplayer Flower PvP">
+        <meta name="twitter:description" content="A free multiplayer flower PvP game in your browser.">
+        <meta name="twitter:image" content="https://game.parshwa.blog/og-image.png">
         <link href="/favicon.ico" rel="icon" sizes="any">
         <link href="/logo.png" rel="icon" type="image/png">
         <link href="/apple-touch-icon.png" rel="apple-touch-icon">
@@ -107,10 +125,12 @@
             if (window.location.hash)
                 window.history.replaceState(null, '', window.location.pathname + window.location.search);
 
-            // Nobody gets in without a login: the page /login (same site, served next to this
-            // one) logs in, signs up and confirms the email, then brings the player back here.
-            // Whether the login still works is up to the servers; when they say no (Socket.cc)
-            // the player is sent there too.
+            // No login: the player is a guest. The page makes one up for this tab (the same
+            // kind as Parteria's, kept in sessionStorage): the server keeps a guest's saves
+            // until 30 minutes after the tab is gone, and nothing reaches the account database
+            // or the leaderboards. The game tells guests that, and offers /login.
+            // Whether a login still works is up to the servers; when they say no (Socket.cc)
+            // the player is sent to /login.
             let loggedIn = !!window.gardnLogin;
             const exp = Number(find_exp);
             if (testLogin) {
@@ -127,11 +147,25 @@
             }
             try { loggedIn = loggedIn || !!(window.sessionStorage['gardn_uuid'] && window.sessionStorage['gardn_PL-P']); } catch (e) {}
             try { loggedIn = loggedIn || !!(window.localStorage['uuid'] && window.localStorage['PL-P']); } catch (e) {}
-            if (!loggedIn) {
+            if (!loggedIn && testLogin) {
                 window.gardnRedirecting = true;
-                window.location.replace(testLogin
-                    ? testLogin + '?to=' + encodeURIComponent(window.location.origin + window.location.pathname)
-                    : '/login?next=' + encodeURIComponent(window.location.pathname));
+                window.location.replace(testLogin + '?to=' + encodeURIComponent(window.location.origin + window.location.pathname));
+            } else if (!loggedIn) {
+                const hex = (n) => {
+                    const a = new Uint8Array(n);
+                    crypto.getRandomValues(a);
+                    return Array.from(a, (x) => x.toString(16).padStart(2, '0')).join('');
+                };
+                let u = '', s = '';
+                try { u = window.sessionStorage['guest_uuid'] || ''; s = window.sessionStorage['guest_secret'] || ''; } catch (e) {}
+                if (!/^00000000-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(u) || !/^guest:[0-9a-f]{48}$/.test(s)) {
+                    const h = hex(12);
+                    u = '00000000-' + h.slice(0, 4) + '-4' + h.slice(4, 7) + '-' + '89ab'[parseInt(h[7], 16) & 3] +
+                        h.slice(8, 11) + '-' + h.slice(11, 23);
+                    s = 'guest:' + hex(24);
+                    try { window.sessionStorage['guest_uuid'] = u; window.sessionStorage['guest_secret'] = s; } catch (e) {}
+                }
+                window.gardnLogin = { uuid: u, plp: s };
             }
         })();
     </script>

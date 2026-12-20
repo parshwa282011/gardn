@@ -6,6 +6,7 @@
 #include <Client/Input.hh>
 
 #include <iostream>
+#include <cmath>
 
 using namespace Ui;
 

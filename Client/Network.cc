@@ -126,6 +126,8 @@ void Game::spawn_in(uint64_t restore_id) {
         writer.write<uint64_t>(restore_id);
         writer.write<std::string>(Game::nickname);
         writer.write<std::string>(Game::dev_password);
+        // dev mode, for a developer account (the server ignores it for anybody else)
+        writer.write<uint8_t>(Game::dev_wanted);
         socket.send(writer.packet, writer.at - writer.packet);
     } else Game::on_game_screen = 0;
 }

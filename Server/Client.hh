@@ -86,6 +86,8 @@ public:
     void sync_dev_state();
     // a developer used the tools in a real mode: from now on nothing of this player is kept
     void mark_dev_used();
+    // a new flower without dev mode: it is kept again like anybody's
+    void clear_dev_used();
     // says something about a developer command to the player (DevResult)
     void dev_notice(uint8_t result);
     void move(uint8_t gamemode);

@@ -2,6 +2,7 @@
 
 #include <Shared/Simulation.hh>
 #include <Shared/StaticDefinitions.hh>
+#include <algorithm>
 
 EntityID::EntityID() : id(0), hash(0) {}
 

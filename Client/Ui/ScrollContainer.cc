@@ -5,6 +5,7 @@
 
 #include <Helpers/Bits.hh>
 #include <Helpers/Macros.hh>
+#include <cmath>
 
 using namespace Ui;
 

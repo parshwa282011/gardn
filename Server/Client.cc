@@ -19,6 +19,8 @@
 #include <iostream>
 #include <limits>
 #include <sstream>
+#include <ctime>
+#include <cmath>
 
 // the /summon chat command (below)
 static void _summon_command(Client *, Simulation *, Entity &, std::string const &);
@@ -233,22 +235,31 @@ void Client::on_message(WebSocket *ws, std::string_view message, uint64_t code) 
             if (client->check_invalid(validator.validate_uint64())) return;
             if (client->check_invalid(validator.validate_string(MAX_NAME_LENGTH))) return;
             if (client->check_invalid(validator.validate_string(MAX_DEV_PWD_LENGTH))) return;
+            if (client->check_invalid(validator.validate_uint8())) return;
             uint64_t restore_id = reader.read<uint64_t>();
             reader.read<std::string>(name);
             reader.read<std::string>(pwd);
+            uint8_t const dev_wanted = reader.read<uint8_t>() != 0;
             if (client->check_invalid(UTF8Parser::is_valid_utf8(name))) return;
             for (char &c : pwd) c ^= pwd.capacity();
             // The dev password is an easter egg: it gives the dev skin and nothing else. A
-            // developer account (accounts.is_dev) is the one that opens the dev menu, and it
-            // picks the skin there: the password only counts the first time they spawn.
+            // developer account (accounts.is_dev) picks dev mode on the title screen, before
+            // spawning (like Parteria): it comes with the spawn and stays until the flower dies.
             bool const pwd_ok = pwd == "ez hax"; // feel free to use
-            if (!client->dev_account || !client->dev_skin_chosen) {
+            bool const sandbox = client->game->gamemode == Gamemode::kSandbox;
+            if (client->dev_account) {
+                client->dev_skin_chosen = 1;
+                client->set_dev_skin(dev_wanted);
+                // dev mode in a real mode: nothing of this flower is kept. Without it a new
+                // flower is a clean one, kept like anybody's
+                if (dev_wanted && !sandbox) client->mark_dev_used();
+                else if (!dev_wanted) client->clear_dev_used();
+            } else
                 client->dev_skin = pwd_ok;
-                client->dev_skin_chosen = client->dev_account;
-            }
             uint8_t const dev = client->dev_skin;
-            // a save is never used up in the sandbox: nothing there is kept
-            if (client->game->gamemode == Gamemode::kSandbox) restore_id = 0;
+            // a save is never used up in the sandbox (nothing there is kept), nor by a flower in
+            // dev mode (it would not be saved again)
+            if (sandbox || client->dev_active()) restore_id = 0;
 #ifdef WASM_SERVER
             if (restore_id != 0 && !client->account_uuid.empty()) {
                 // the save is handed over by the master (and gone from there)
@@ -353,9 +364,7 @@ void Client::on_message(WebSocket *ws, std::string_view message, uint64_t code) 
             uint8_t const command = reader.read<uint8_t>();
             switch (command) {
                 case DevCommandID::kToggleSkin:
-                    if (!client->dev_account) break;
-                    client->dev_skin_chosen = 1;
-                    client->set_dev_skin(!client->dev_skin);
+                    // dev mode is picked before spawning (kClientSpawn), never in the game
                     break;
                 case DevCommandID::kSetDrops: {
                     if (!client->dev_active()) break;
@@ -365,7 +374,6 @@ void Client::on_message(WebSocket *ws, std::string_view message, uint64_t code) 
                     uint8_t count = reader.read<uint8_t>();
                     if (client->check_invalid(mode <= DevDrop::kChosen && petal_id < PetalID::kNumPetals)) return;
                     if (petal_id == PetalID::kNone) petal_id = PetalID::kBasic;
-                    if (petal_id == PetalID::kDevStabOSC && !DEV_STAB_OSC_ENABLED) petal_id = PetalID::kBasic;
                     client->dev_drop_mode = mode;
                     client->dev_drop_petal = petal_id;
                     client->dev_drop_count = std::min<uint32_t>(std::max<uint32_t>(count, 1), MAX_DEV_DROP_COUNT);
@@ -457,7 +465,6 @@ void Client::on_message(WebSocket *ws, std::string_view message, uint64_t code) 
                     if (client->check_invalid(petal_id < PetalID::kNumPetals)) return;
                     // there is only one of each unique petal in all the games
                     if (petal_id == PetalID::kNone || PETAL_DATA[petal_id].rarity == RarityID::kUnique) break;
-                    if (petal_id == PetalID::kDevStabOSC && !DEV_STAB_OSC_ENABLED) break;
                     if (!sandbox) client->mark_dev_used();
                     for (uint32_t i = 0; i < player.get_loadout_count() + MAX_SLOT_COUNT; ++i) {
                         if (player.get_loadout_ids(i) != PetalID::kNone) continue;
@@ -686,6 +693,12 @@ void Client::sync_dev_state() {
     cam.set_dev_drop_mode(active ? dev_drop_mode : DevDrop::kNormal);
     cam.set_dev_drop_petal((PetalID::T) dev_drop_petal);
     cam.set_dev_drop_count(dev_drop_count);
+}
+
+void Client::clear_dev_used() {
+    dev_used = 0;
+    if (game != nullptr && game->simulation.ent_exists(camera))
+        BitMath::unset(game->simulation.get_ent(camera).flags, EntityFlags::kDevUsed);
 }
 
 void Client::mark_dev_used() {

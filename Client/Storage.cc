@@ -173,6 +173,10 @@ using namespace StorageProtocol;
 
 void Storage::retrieve() {
     Game::seen_petals[PetalID::kBasic] = 1;
+    // dev mode, for developer accounts (Game::set_dev_wanted keeps it)
+    Game::dev_wanted = EM_ASM_INT({
+        try { return window.localStorage["gardn_dev_mode"] === "1" ? 1 : 0; } catch (e) { return 0; }
+    });
     {
         uint32_t len = StorageProtocol::retrieve("mobs", 256);
         Decoder reader(&StorageProtocol::buffer[0]);

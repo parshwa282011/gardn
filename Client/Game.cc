@@ -9,6 +9,7 @@
 
 #include <Shared/Config.hh>
 
+#include <algorithm>
 #include <cmath>
 #include <emscripten.h>
 #include <format>
@@ -31,8 +32,10 @@ namespace Game {
     EntityID player_id;
     std::string nickname;
     std::string dev_password;
+    uint8_t dev_wanted = 0; // read in Storage::retrieve
     std::string disconnect_message;
     uint8_t has_login = 0;
+    uint8_t is_guest = 0;
     std::string notice;
     std::vector<std::string> high_scores;
     double notice_until = 0;
@@ -184,9 +187,6 @@ void Game::init() {
         Ui::make_auto_delete_indicator()
     );
     game_ui_window.add_child(
-        Ui::make_stab_timer()
-    );
-    game_ui_window.add_child(
         Ui::make_voice_button()
     );
     game_ui_window.add_child(
@@ -296,9 +296,9 @@ void Game::init() {
     socket.connect(std::format("{}?v={}", url[0] ? std::string(url) : std::string(WS_URL), VERSION_HASH));
 }
 
-void Game::show_notice(std::string const &text) {
+void Game::show_notice(std::string const &text, double ms) {
     notice = text;
-    notice_until = timestamp + 5000;
+    notice_until = timestamp + ms;
 }
 
 void Game::reset() {
@@ -329,6 +329,11 @@ bool Game::dev_account() {
 
 bool Game::dev_real() {
     return simulation_ready && simulation.ent_exists(camera_id) && simulation.get_ent(camera_id).get_dev_account() == 1;
+}
+
+void Game::set_dev_wanted(uint8_t on) {
+    dev_wanted = on ? 1 : 0;
+    EM_ASM({ try { window.localStorage["gardn_dev_mode"] = $0 ? "1" : "0"; } catch (e) {} }, dev_wanted);
 }
 
 // a developer account with the dev skin on: the camera has the skin of its player
@@ -488,9 +493,16 @@ void Game::tick(double time) {
                     break;
             }
         }
+        // a guest is told after every save that it is gone when the tab closes
+        static uint8_t guest_save_told = 0;
         if (!simulation.ent_alive(player_id)) {
-            if (camera.get_saving_progress())
+            if (camera.get_saving_progress()) {
                 on_game_screen = 0;
+                if (is_guest && !guest_save_told) {
+                    guest_save_told = 1;
+                    show_notice("Saved for this tab only: you must log in to keep your saves", 10000);
+                }
+            }
 
             can_restore = camera.get_respawn_level() < 45;
             for (uint8_t i = 0; i < loadout_slots_at_level(camera.get_respawn_level()) + MAX_SLOT_COUNT; ++i) {
@@ -513,7 +525,7 @@ void Game::tick(double time) {
                     return a.score > b.score;
                 return a.restore_id > b.restore_id;
             });
-        }
+        } else guest_save_told = 0;
     }
 
     // The developer menu does not take the keyboard away: the flower still moves and the

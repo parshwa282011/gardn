@@ -13,6 +13,8 @@ namespace DOM {
     void element_focus(char const *);
     void blur();
     void open_page(char const *);
+    // the log in page, in this tab; it brings the player back to gardn
+    void go_to_login();
     void update_client(float);
     void cache_client();
     void toggle_fullscreen();

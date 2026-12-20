@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <format>
+#include <cstdlib>
 
 float fclamp(float v, float s, float e) {
     if (!(v >= s)) return s;

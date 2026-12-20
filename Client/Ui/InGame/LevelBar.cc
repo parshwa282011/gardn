@@ -6,6 +6,7 @@
 
 #include <format>
 #include <string>
+#include <algorithm>
 
 using namespace Ui;
 

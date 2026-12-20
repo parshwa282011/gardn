@@ -61,8 +61,6 @@ namespace Ui {
         virtual void on_event(uint8_t) override;
     };
 
-    // the countdown of devStabOSC, on the screen of the player it hit
-    Element *make_stab_timer();
     // the mic of the proximity voice chat
     Element *make_voice_button();
     Element *make_leaderboard();
