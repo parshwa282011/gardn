@@ -14,6 +14,9 @@ inline uint32_t const ENTITY_CAP = 8192;
 
 class Simulation {
     std::array<uint8_t, div_round_up(ENTITY_CAP, 8)> entity_tracker;
+    // every id below this one is taken (what alloc_ent does not have to look at again): the
+    // lowest free id is this one or higher
+    EntityID::id_type lowest_free = 1;
     std::array<EntityID::hash_type, ENTITY_CAP> hash_tracker;
     std::array<Entity, ENTITY_CAP> entities;
     StaticArray<EntityID::id_type, ENTITY_CAP> active_entities;

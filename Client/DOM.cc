@@ -125,7 +125,12 @@ void DOM::open_page(char const *url) {
 
 void DOM::go_to_login() {
     EM_ASM({
-        try { window.location.href = "/login?next=" + encodeURIComponent(window.location.pathname); } catch (e) {}
+        try {
+            // a page hosted apart from the accounts (GitHub Pages) sends players to the main site
+            window.location.href = window["gardnLoginPage"]
+                ? String(window["gardnLoginPage"])
+                : "/login?next=" + encodeURIComponent(window.location.pathname);
+        } catch (e) {}
     });
 }
 

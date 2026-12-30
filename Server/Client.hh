@@ -22,7 +22,9 @@ class Client {
 public:
     GameInstance *game;
     EntityID camera;
-    std::set<EntityID> in_view;
+    // what the client has been told about: the keys (EntityID::make_hash) of the entities in its
+    // view, lowest first (_update_client in Game.cc keeps them that way)
+    std::vector<uint32_t> in_view;
     WebSocket *ws;
     uint8_t verified = 0;
     uint8_t seen_arena = 0;

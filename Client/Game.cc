@@ -61,6 +61,7 @@ namespace Game {
     uint8_t on_game_screen = 0;
     uint8_t show_debug = 0;
     uint8_t auto_delete = 0;
+    uint8_t hide_drops_below = 0;
     std::array<uint8_t, PetalID::kNumPetals> auto_delete_petals = {};
     uint8_t auto_delete_select = 0;
     uint8_t show_auto_delete_menu = 0;
@@ -284,7 +285,9 @@ void Game::init() {
     // site or localhost works without another build. WS_URL is the fallback
     char url[256] = {0};
     EM_ASM({
-        const base = (window.location.pathname.indexOf("/gardn") === 0)
+        // a page hosted apart from the server (GitHub Pages) is told where it is
+        const base = window["gardnWs"] ? String(window["gardnWs"])
+            : (window.location.pathname.indexOf("/gardn") === 0)
             ? (window.location.protocol === "https:" ? "wss://" : "ws://") + window.location.host + "/gardn/"
             : "";
         const bytes = new TextEncoder().encode(base);

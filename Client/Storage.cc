@@ -163,7 +163,8 @@ public:
     X(11, Game::hold_attack) \
     X(12, Game::hold_defense) \
     X(13, Game::seen_bosses) \
-    X(14, Game::tracked_bosses)
+    X(14, Game::tracked_bosses) \
+    X(15, Game::hide_drops_below)
 
 #define X(ct, name) static auto checker_##ct = MutationObserver(name);
 STORED
@@ -214,6 +215,14 @@ void Storage::retrieve() {
             Game::auto_delete = BitMath::at(opts, 2);
             Game::hold_attack = BitMath::at(opts, 3);
             Game::hold_defense = BitMath::at(opts, 4);
+        }
+    }
+    {
+        uint32_t len = StorageProtocol::retrieve("hidedrops", 1);
+        if (len > 0) {
+            Decoder reader(&StorageProtocol::buffer[0]);
+            uint8_t below = reader.read<uint8_t>();
+            if (below < RarityID::kNumRarities) Game::hide_drops_below = below;
         }
     }
     {
@@ -362,5 +371,10 @@ void Storage::set() {
         Encoder writer(&StorageProtocol::buffer[0]);
         writer.write<uint8_t>(Game::gamemode);
         StorageProtocol::store("gamemode", writer.at - writer.base);
+    }
+    {
+        Encoder writer(&StorageProtocol::buffer[0]);
+        writer.write<uint8_t>(Game::hide_drops_below);
+        StorageProtocol::store("hidedrops", writer.at - writer.base);
     }
 }

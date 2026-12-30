@@ -65,6 +65,9 @@ namespace Game {
     extern uint8_t on_game_screen;
     extern uint8_t show_debug;
     extern uint8_t auto_delete;
+    // Hide drops (Settings): the drops of a rarity lower than this are not drawn (0: all are).
+    // Only what is drawn: the server does not know, and the flower picks them up as ever
+    extern uint8_t hide_drops_below;
     // the petals picked in the petal gallery: deleted on touch instead of picked up
     extern std::array<uint8_t, PetalID::kNumPetals> auto_delete_petals;
     // the gallery button: clicking a petal there marks / unmarks it

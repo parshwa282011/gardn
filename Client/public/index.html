@@ -112,6 +112,13 @@
             // a test site reads the high scores from the real master (test-server.sh sets it)
             const testApi = '';
             if (testApi) window['gardnApi'] = testApi;
+            // a page hosted apart from the server (GitHub Pages, scripts/setup-gardn-host.sh):
+            // the websocket of the gardn server. Empty = this same host
+            const serverWs = '';
+            if (serverWs) window['gardnWs'] = serverWs;
+            // and where its "Log in" button goes (the main site). Empty = /login here
+            const loginPage = '';
+            if (loginPage) window['gardnLoginPage'] = loginPage;
             const find = (key) => {
                 const m = new RegExp('[#&]' + key + '=([^&]*)').exec(window.location.hash || '');
                 if (!m) return '';

@@ -11,33 +11,87 @@
 #include <Shared/Entity.hh>
 #include <Shared/Map.hh>
 
+#include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <iostream>
+#include <iterator>
 #include <cstdlib>
 #include <ctime>
 
-static void _update_client(Simulation *sim, Client *client) {
+// What one entity changed this tick (Entity::write<false>) is the same bytes for every client
+// that sees it, so with more than one client in the world it is written once and copied
+struct DeltaCache {
+    static uint32_t const kCapacity = 256 * 1024;
+    // no entity has a change anywhere near this long: when less than this is left, nothing more is kept
+    static uint32_t const kMaxDelta = 4096;
+    uint32_t serial = 0;
+    uint32_t used = 0;
+    // by the id of the entity: stamp == serial when this tick's bytes are in the buffer
+    uint32_t stamp[ENTITY_CAP] = {};
+    uint32_t offset[ENTITY_CAP];
+    uint16_t length[ENTITY_CAP];
+    uint8_t bytes[kCapacity];
+
+    // a new tick: what was kept is not good any more
+    void begin() {
+        if (++serial == 0) {
+            std::fill(std::begin(stamp), std::end(stamp), 0);
+            serial = 1;
+        }
+        used = 0;
+    }
+    // writes the changes of `ent` (not its creation) to `writer`
+    void write(Writer *writer, Entity &ent) {
+        uint32_t const slot = ent.id.id;
+        if (stamp[slot] != serial) {
+            if (used + kMaxDelta > kCapacity) {
+                ent.write(writer, 0);
+                return;
+            }
+            Writer kept(bytes + used);
+            ent.write(&kept, 0);
+            offset[slot] = used;
+            length[slot] = kept.at - kept.packet;
+            used += length[slot];
+            stamp[slot] = serial;
+        }
+        std::memcpy(writer->at, bytes + offset[slot], length[slot]);
+        writer->at += length[slot];
+    }
+};
+static DeltaCache g_deltas;
+
+// The entities a client is told about this tick, as keys (EntityID::make_hash) lowest first, like
+// Client::in_view which it is compared with. Kept between calls: nothing allocates in steady state
+static std::vector<uint32_t> g_view;
+
+static EntityID _key_id(uint32_t key) {
+    return EntityID(static_cast<EntityID::id_type>(key >> 16), static_cast<EntityID::hash_type>(key & 0xffff));
+}
+
+static void _update_client(Simulation *sim, Client *client, DeltaCache *deltas) {
     if (client == nullptr) return;
     if (!client->verified) return;
     if (sim == nullptr) return;
     if (!sim->ent_exists(client->camera)) return;
-    std::set<EntityID> in_view;
-    std::vector<EntityID> deletes;
-    in_view.insert(client->camera);
+    std::vector<uint32_t> &view = g_view;
+    view.clear();
+    view.push_back(EntityID::make_hash(client->camera));
     Entity &camera = sim->get_ent(client->camera);
     if (sim->ent_exists(camera.get_player())) 
-        in_view.insert(camera.get_player());
+        view.push_back(EntityID::make_hash(camera.get_player()));
     if (sim->arena_info.gamemode == Gamemode::kTDM) {
         Entity &team = sim->get_ent(camera.get_team());
-        in_view.insert(team.minimap_dots.begin(), team.minimap_dots.end());
+        for (EntityID dot_id : team.minimap_dots) view.push_back(EntityID::make_hash(dot_id));
     }
     for (EntityID dot_id : sim->arena_info.leader_dots) {
         if (sim->get_ent(dot_id).get_team() != camera.get_team())
-            in_view.insert(dot_id);
+            view.push_back(EntityID::make_hash(dot_id));
     }
-    in_view.insert(camera.progress_saves.begin(), camera.progress_saves.end());
+    for (EntityID save_id : camera.progress_saves) view.push_back(EntityID::make_hash(save_id));
     for (EntityID dot_id : camera.tracker_dots)
-        if (sim->ent_exists(dot_id)) in_view.insert(dot_id);
+        if (sim->ent_exists(dot_id)) view.push_back(EntityID::make_hash(dot_id));
     Writer writer(Server::OUTGOING_PACKET);
     writer.write<uint8_t>(Clientbound::kClientUpdate);
     writer.write<uint8_t>(client->seen_arena);
@@ -46,35 +100,39 @@ static void _update_client(Simulation *sim, Client *client) {
     sim->spatial_hash.query(camera.get_camera_x(), camera.get_camera_y(), 
     960 / camera.get_fov() + 100, 540 / camera.get_fov() + 100, 
     [&](Simulation *, Entity &ent){
-        in_view.insert(ent.id);
+        view.push_back(EntityID::make_hash(ent.id));
         if (ent.has_component(kSegmented) && ent.has_component(kAnimation)) {
-            if (sim->ent_exists(ent.get_seg_head())) in_view.insert(ent.get_seg_head());
-            if (sim->ent_exists(ent.get_seg_tail())) in_view.insert(ent.get_seg_tail());
+            if (sim->ent_exists(ent.get_seg_head())) view.push_back(EntityID::make_hash(ent.get_seg_head()));
+            if (sim->ent_exists(ent.get_seg_tail())) view.push_back(EntityID::make_hash(ent.get_seg_tail()));
         }
     });
+    std::sort(view.begin(), view.end());
+    view.erase(std::unique(view.begin(), view.end()), view.end());
 
-    for (EntityID const &i: client->in_view) {
-        if (!in_view.contains(i)) {
-            writer.write<EntityID>(i);
-            deletes.push_back(i);
-        }
+    // what the client had and does not have now goes (both lists are in order, so this is one pass)
+    std::vector<uint32_t> const &had = client->in_view;
+    for (size_t h = 0, v = 0; h < had.size(); ++h) {
+        while (v < view.size() && view[v] < had[h]) ++v;
+        if (v < view.size() && view[v] == had[h]) continue;
+        writer.write<EntityID>(_key_id(had[h]));
     }
-
-    for (EntityID const &i : deletes)
-        client->in_view.erase(i);
 
     writer.write<EntityID>(NULL_ENTITY);
     //upcreates
-    for (EntityID id: in_view) {
+    for (size_t v = 0, h = 0; v < view.size(); ++v) {
+        while (h < had.size() && had[h] < view[v]) ++h;
+        uint8_t create = !(h < had.size() && had[h] == view[v]);
+        EntityID id = _key_id(view[v]);
         DEBUG_ONLY(assert(sim->ent_exists(id));)
         Entity &ent = sim->get_ent(id);
-        uint8_t create = !client->in_view.contains(id);
         writer.write<EntityID>(id);
         writer.write<uint8_t>(create | (ent.pending_delete << 1));
-        ent.write(&writer, BitMath::at(create, 0));
-        client->in_view.insert(id);
+        if (create || deltas == nullptr) ent.write(&writer, create);
+        else deltas->write(&writer, ent);
     }
     writer.write<EntityID>(NULL_ENTITY);
+    // it has all of these now
+    client->in_view.assign(view.begin(), view.end());
     //write arena stuff
     sim->arena_info.write(&writer, !client->seen_arena);
     client->seen_arena = 1;
@@ -184,9 +242,15 @@ void GameInstance::tick() {
         squad_cleanup();
     if (gamemode == Gamemode::kTDM)
         team_manager.tick();
+    // (with one client there is nobody to share the bytes of a change with)
+    DeltaCache *deltas = nullptr;
+    if (clients.size() >= 2) {
+        g_deltas.begin();
+        deltas = &g_deltas;
+    }
     for (Client *client : clients) {
         if (client != nullptr && client->voice_tokens < 60) client->voice_tokens += 3;
-        _update_client(&simulation, client);
+        _update_client(&simulation, client, deltas);
     }
     simulation.post_tick();
 }

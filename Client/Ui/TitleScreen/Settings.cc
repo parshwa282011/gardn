@@ -2,6 +2,7 @@
 
 #include <Client/Ui/Button.hh>
 #include <Client/Ui/Container.hh>
+#include <Client/Ui/DynamicText.hh>
 #include <Client/Ui/Extern.hh>
 #include <Client/Ui/StaticText.hh>
 
@@ -32,6 +33,21 @@ Element *Ui::make_settings_panel() {
         new Ui::HContainer({
             new Ui::ToggleButton(30, &Game::auto_delete),
             new Ui::StaticText(16, "Auto-delete drops [Z]")
+        }, 0, 10, {.h_justify = Style::Left }),
+        // drops of a lower rarity are not drawn (they can still be picked up); a click goes up one rarity
+        new Ui::HContainer({
+            new Ui::Button(130, 26,
+                new Ui::DynamicText(14, [](){
+                    if (Game::hide_drops_below == 0) return std::string{"Off"};
+                    return std::string{"Below "} + RARITY_NAMES[Game::hide_drops_below];
+                }),
+                [](Element *elt, uint8_t e){
+                    if (e == Ui::kClick) Game::hide_drops_below = (Game::hide_drops_below + 1) % RarityID::kNumRarities;
+                },
+                [](){ return Game::hide_drops_below != 0; },
+                { .fill = 0xff666666, .line_width = 4, .round_radius = 3 }
+            ),
+            new Ui::StaticText(16, "Hide drops")
         }, 0, 10, {.h_justify = Style::Left }),
         new Ui::HContainer({
             new Ui::ToggleButton(30, &Game::show_debug),

@@ -16,6 +16,7 @@ void Simulation::reset() {
     active_entities.clear();
     hash_tracker = {0};
     entity_tracker = {0};
+    lowest_free = 1;
     
     for (EntityID::id_type i = 0; i < ENTITY_CAP; ++i)
         entities[i].init();
@@ -31,15 +32,23 @@ void Simulation::reset() {
     #endif
 }
 
+// the lowest free id, as ever: it just does not look at the ones that were taken at the last look
 Entity &Simulation::alloc_ent() {
-    for (EntityID::id_type i = 1; i < ENTITY_CAP; ++i) {
+    for (EntityID::id_type i = lowest_free; i < ENTITY_CAP; ++i) {
+        // (a whole byte of taken ids at once)
+        if ((i & 7) == 0 && entity_tracker[i >> 3] == 0xFF) {
+            i += 7;
+            continue;
+        }
         if (BitMath::at_arr(entity_tracker.data(), i)) continue;
         BitMath::set_arr(entity_tracker.data(), i);
+        lowest_free = i + 1;
         entities[i].init();
         // DEBUG_ONLY(std::cout << "ent_create " << EntityID(i, hash_tracker[i]) << "\n";)
         entities[i].id = EntityID(i, hash_tracker[i]);
         return entities[i];
     }
+    lowest_free = ENTITY_CAP;
     assert(!"Entity cap reached");
 }
 
@@ -77,6 +86,7 @@ void Simulation::_delete_ent(EntityID const &id) {
     // DEBUG_ONLY(std::cout << "ent_delete " << id << "\n";)
     DEBUG_ONLY(assert(ent_exists(id)));
     BitMath::unset_arr(entity_tracker.data(), id.id);
+    if (id.id < lowest_free) lowest_free = id.id;
     hash_tracker[id.id]++;
 }
 

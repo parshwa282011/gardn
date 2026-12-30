@@ -19,6 +19,9 @@ void render_drop(Renderer &ctx, Entity const &ent) {
             Game::game_ui_window.add_child(elt);
         }
     }
+    // (after the note about the ones this player deleted: that is not the drop itself)
+    // Hide drops: not drawn, nothing else changes. The server still has it, and the flower picks it up
+    if (PETAL_DATA[ent.get_drop_id()].rarity < Game::hide_drops_below) return;
     float animation_value = sinf(Game::timestamp / 100);
     ctx.set_global_alpha(1 - ent.deletion_animation);
     ctx.rotate(M_PI * 2 * ent.deletion_animation);
